@@ -1,0 +1,27 @@
+import { HOUR, latestEdition } from './store.mjs';
+
+const names = ['北辰研究', '模型观察', '开源周刊', '技术日报'];
+const stories = [
+  ['北辰实验室发布开放权重多模态模型 Aurora 2', '新版本支持直接读取图像和文档，并开放模型权重与本地推理示例。', [0, 1, 2, 3]],
+  ['开源工具 PaperLens 新增论文图表解析功能', '新版可把图表与正文引用一起导出，便于做文献笔记和交叉对照。', [1, 2, 3]],
+  ['轻量代码模型 SwiftCode 公开社区评测结果', '评测涵盖代码补全、错误修复和单元测试生成，研究团队同步开放了数据与复现实验。', [0, 1, 3]],
+  ['VectorKit 发布向量检索性能基准', '基准包含多语种文本和混合检索场景，可对比几个常用索引方案。', [0, 2]],
+  ['浏览器助手 Lantern 支持本地运行', '新版本把常见的网页摘要任务放到设备端执行。', [2, 3]],
+  ['语音项目 Echo Studio 发布低延迟演示', '示例包含实时字幕和多说话人场景。', [1]],
+  ['开放数据集 CityScenes 增加夜间样本', '新增多城市街景，附带场景标注与数据说明。', [0]]
+];
+
+export function demoSources(origin) {
+  return names.map((name, index) => ({ id: `demo-${index}`, name, official: index === 0, url: `${origin}/demo-feed/${index}` }));
+}
+
+export function demoFeed(index, startedAt) {
+  const { cutoff } = latestEdition(startedAt);
+  const records = stories.flatMap(([title, summary, publishers], i) => {
+    if (!publishers.includes(index)) return [];
+    const publishedAt = new Date(cutoff - (2 + i + index * 0.15) * HOUR).toUTCString();
+    const url = `https://example.com/demo/${index}/${i}`;
+    return [`<item><title>${title}</title><link>${url}</link><description>${summary}</description><pubDate>${publishedAt}</pubDate></item>`];
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>${names[index]}</title>${records.join('')}</channel></rss>`;
+}

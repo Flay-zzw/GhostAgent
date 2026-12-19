@@ -1,0 +1,14 @@
+[
+  { "id": "openai", "name": "OpenAI News", "url": "https://openai.com/news/rss.xml", "official": true },
+  { "id": "deepmind", "name": "Google DeepMind", "url": "https://deepmind.google/blog/rss.xml", "official": true, "publisher": "google" },
+  { "id": "google-research", "name": "Google Research", "url": "https://research.google/blog/rss/", "official": true, "publisher": "google" },
+  { "id": "huggingface", "name": "Hugging Face", "url": "https://huggingface.co/blog/feed.xml", "official": true },
+  { "id": "microsoft-research", "name": "Microsoft Research", "url": "https://www.microsoft.com/en-us/research/feed/", "official": true },
+  { "id": "nvidia", "name": "NVIDIA Blog", "url": "https://blogs.nvidia.com/feed/", "official": true },
+  { "id": "github-ai", "name": "GitHub Blog · AI & ML", "url": "https://github.blog/ai-and-ml/feed/", "official": true },
+  { "id": "techcrunch", "name": "TechCrunch · AI", "url": "https://techcrunch.com/category/artificial-intelligence/feed/" },
+  { "id": "the-verge", "name": "The Verge · AI", "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml" },
+  { "id": "ars", "name": "Ars Technica · AI", "url": "https://arstechnica.com/ai/feed/" },
+  { "id": "the-decoder", "name": "The Decoder", "url": "https://the-decoder.com/feed/" },
+  { "id": "latent-space", "name": "Latent Space", "url": "https://www.latent.space/feed" }
+]
