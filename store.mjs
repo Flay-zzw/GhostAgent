@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { openEditorialStore } from './editorial.mjs';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -101,6 +102,7 @@ export function openStore(filename, sources) {
   const saveEdition = db.prepare('INSERT OR IGNORE INTO editions VALUES (?, ?, ?)');
 
   return {
+    editorial: openEditorialStore(db),
     sourceState: id => sourceState.get(id),
     status: () => sources.map(({ id }) => sourceState.get(id)),
     ingest(results, now) {

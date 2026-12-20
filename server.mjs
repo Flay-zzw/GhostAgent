@@ -1,11 +1,17 @@
 import { createServer } from 'node:http';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalUrl, fetchFeed } from './feed.mjs';
-import { HOUR, openStore } from './store.mjs';
-import { demoFeed, demoSources } from './demo.mjs';
+import { HOUR, latestEdition, openStore } from './store.mjs';
+import { demoEngines, demoFeed, demoSources } from './demo.mjs';
 import { renderPage } from './page.mjs';
+import { renderQuotaOverview, renderQuotaPage } from './quota-page.mjs';
+import { createQuotaMonitor } from './quota.mjs';
+import { startOfficialQQ } from './qq-adapter.mjs';
+import { handleStudio, readForm } from './studio.mjs';
+import { startWorkflow } from './workflow.mjs';
 
 const startedAt = Date.now();
 const demo = process.argv.includes('--demo');
@@ -28,8 +34,11 @@ for (const source of configured) {
 
 const assets = new Map([
   ['/style.css', ['text/css; charset=utf-8', readFileSync(new URL('./public/style.css', import.meta.url))]],
-  ['/status.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/status.js', import.meta.url))]]
+  ['/status.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/status.js', import.meta.url))]],
+  ['/usage.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/usage.js', import.meta.url))]]
 ]);
+const heroAsset = new URL('./public/workspace-hero.webp', import.meta.url);
+if (existsSync(heroAsset)) assets.set('/workspace-hero.webp', ['image/webp', readFileSync(heroAsset)]);
 const dbPath = demo ? ':memory:' : resolve(process.env.DB_PATH ?? fileURLToPath(new URL('./data/ai-pulse.sqlite', import.meta.url)));
 if (!demo) mkdirSync(dirname(dbPath), { recursive: true });
 
@@ -39,8 +48,19 @@ let timer;
 let dailyTimer;
 let sources;
 let store;
+let workflow;
+let qq;
 let activeCollection;
 let revision = 0;
+let collectedSuccessfully = false;
+const token = randomUUID();
+const quotaMonitor = createQuotaMonitor({ demo });
+const onChange = () => { revision++; };
+
+function publishEdition(now) {
+  store.publish(now);
+  if (collectedSuccessfully && !closing) workflow.queueLatest(now);
+}
 
 async function collect() {
   running = true;
@@ -57,7 +77,8 @@ async function collect() {
     const failed = results.filter(result => result.error);
     console.log(`[RSS] 新增 ${added} 条，成功 ${results.length - failed.length}/${results.length}`);
     for (const { source, error } of failed) console.warn(`[RSS] ${source.name} · ${error}`);
-    store.publish(Date.now());
+    collectedSuccessfully ||= failed.length < results.length;
+    publishEdition(Date.now());
   } finally {
     revision++;
     running = false;
@@ -65,6 +86,7 @@ async function collect() {
 }
 
 function scheduleCollection() {
+  if (closing) return;
   activeCollection = collect().catch(error => console.error('[采集]', error.message)).finally(() => {
     if (!closing) timer = setTimeout(scheduleCollection, intervalMs);
   });
@@ -75,7 +97,7 @@ function scheduleDaily() {
   dailyTimer = setTimeout(() => {
     try {
       if (!running) {
-        store.publish(Date.now());
+        publishEdition(Date.now());
         revision++;
       }
     } catch (error) {
@@ -91,29 +113,70 @@ function send(request, response, status, type, body) {
     'Content-Type': type,
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
   });
   response.end(request.method === 'HEAD' ? undefined : body);
 }
 
-const server = createServer((request, response) => {
+const server = createServer(async (request, response) => {
   try {
+    const localPort = server.address()?.port;
+    const portSuffix = localPort === 80 ? '' : `:${localPort}`;
+    if (![ `127.0.0.1${portSuffix}`, `localhost${portSuffix}` ].includes(request.headers.host)) {
+      return send(request, response, 403, 'text/plain; charset=utf-8', '请从本机地址打开 GhostAgent');
+    }
+    const url = new URL(request.url, 'http://localhost');
+    if (request.method === 'POST' && url.pathname === '/collect') {
+      const form = await readForm(request);
+      if (!form) return send(request, response, 400, 'text/plain; charset=utf-8', '表单格式无效');
+      if (form.get('token') !== token) return send(request, response, 403, 'text/plain; charset=utf-8', '表单已失效，请刷新页面。');
+      if (!running && !closing) {
+        clearTimeout(timer);
+        onChange();
+        scheduleCollection();
+      }
+      response.setHeader('Location', '/');
+      return send(request, response, 303, 'text/plain; charset=utf-8', '正在采集');
+    }
+    if (url.pathname === '/studio' || url.pathname.startsWith('/studio/') || url.pathname === '/library') {
+      return await handleStudio(request, response, url, { store, workflow, send, token, revision, demo, onChange });
+    }
+    if (request.method === 'POST' && url.pathname === '/usage/refresh') {
+      const form = await readForm(request);
+      if (!form) return send(request, response, 400, 'text/plain; charset=utf-8', '表单格式无效');
+      if (form.get('token') !== token) return send(request, response, 403, 'text/plain; charset=utf-8', '表单已失效，请刷新页面。');
+      quotaMonitor.refresh({ force: true });
+      response.setHeader('Location', '/usage');
+      return send(request, response, 303, 'text/plain; charset=utf-8', '正在刷新额度');
+    }
     if (!['GET', 'HEAD'].includes(request.method)) {
       response.setHeader('Allow', 'GET, HEAD');
       return send(request, response, 405, 'text/plain; charset=utf-8', '仅支持 GET 和 HEAD');
     }
-    const url = new URL(request.url, 'http://localhost');
     const asset = assets.get(url.pathname);
     if (asset) return send(request, response, 200, ...asset);
     if (demo && /^\/demo-feed\/[0-3]$/.test(url.pathname)) {
       return send(request, response, 200, 'application/rss+xml; charset=utf-8', demoFeed(Number(url.pathname.at(-1)), startedAt));
     }
     if (url.pathname === '/status.json') return send(request, response, 200, 'application/json', JSON.stringify({ revision, running }));
+    if (url.pathname === '/usage/overview') {
+      return send(request, response, 200, 'text/html; charset=utf-8', renderQuotaOverview(quotaMonitor.snapshot(), { demo }));
+    }
+    if (url.pathname === '/usage' || url.pathname === '/usage/status.json') {
+      if (request.method === 'GET') quotaMonitor.refresh();
+      const snapshot = quotaMonitor.snapshot();
+      if (url.pathname === '/usage') return send(request, response, 200, 'text/html; charset=utf-8', renderQuotaPage(snapshot, { token, demo }));
+      const { revision: quotaRevision, loading } = snapshot;
+      return send(request, response, 200, 'application/json', JSON.stringify({ revision: quotaRevision, loading }));
+    }
     if (url.pathname !== '/') return send(request, response, 404, 'text/plain; charset=utf-8', '页面不存在');
     const now = Date.now();
     const editions = store.editions();
     const edition = store.edition(url.searchParams.get('edition')) ?? store.edition(editions[0]);
-    const page = renderPage({ hot: store.hot(now), edition, editions, status: store.status(), running, demo, now, revision });
+    const today = latestEdition(now).day;
+    if (request.method === 'GET') quotaMonitor.refresh();
+    const page = renderPage({ hot: store.hot(now), edition, editions, status: store.status(), running, demo, now, revision,
+      todayEdition: store.edition(today), daily: store.editorial.day(today), editorialCounts: store.editorial.counts(), token, quota: quotaMonitor.snapshot() });
     return send(request, response, 200, 'text/html; charset=utf-8', page);
   } catch (error) {
     console.error('[HTTP]', error.message);
@@ -125,7 +188,13 @@ server.listen(port, '127.0.0.1', () => {
   const origin = `http://127.0.0.1:${server.address().port}`;
   sources = demo ? demoSources(origin) : configured;
   store = openStore(dbPath, sources);
-  console.log(`AI 脉冲 ${demo ? '· 演示 ' : ''}${origin}`);
+  workflow = startWorkflow(store, { engines: demo ? demoEngines : undefined, onChange });
+  workflow.wake();
+  if (!demo) {
+    try { qq = startOfficialQQ({ store, workflow, quota: quotaMonitor, onChange }); }
+    catch { console.warn('[QQ] 无法启动本机机器人。'); }
+  }
+  console.log(`GhostAgent ${demo ? '· 演示 ' : ''}${origin}`);
   scheduleCollection();
   scheduleDaily();
 });
@@ -135,8 +204,8 @@ function shutdown() {
   closing = true;
   clearTimeout(timer);
   clearTimeout(dailyTimer);
-  server.close();
-  void activeCollection?.finally(() => store.close());
+  const closed = new Promise(resolve => server.close(resolve));
+  void Promise.allSettled([closed, activeCollection, workflow?.close(), quotaMonitor.close(), qq?.close()]).then(() => store?.close());
 }
 
 process.once('SIGINT', shutdown);

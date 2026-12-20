@@ -1,11 +1,12 @@
-const { collecting, revision } = document.body.dataset;
+const { collecting, workflow, revision } = document.body.dataset;
+const interval = collecting === 'true' ? 1200 : 45_000;
 
 async function checkStatus() {
   try {
     const response = await fetch('/status.json');
     if (response.ok) {
       const status = await response.json();
-      if (!status.running && String(status.revision) !== revision && document.visibilityState === 'visible') {
+      if ((workflow === 'true' || !status.running) && String(status.revision) !== revision && document.visibilityState === 'visible') {
         location.reload();
         return;
       }
@@ -13,7 +14,7 @@ async function checkStatus() {
   } catch {
     // The server may be restarting. Recheck on the same interval.
   }
-  setTimeout(checkStatus, collecting === 'true' ? 1200 : 45_000);
+  setTimeout(checkStatus, interval);
 }
 
-setTimeout(checkStatus, collecting === 'true' ? 1200 : 45_000);
+setTimeout(checkStatus, interval);

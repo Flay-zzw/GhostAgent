@@ -25,3 +25,22 @@ export function demoFeed(index, startedAt) {
   });
   return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>${names[index]}</title>${records.join('')}</channel></rss>`;
 }
+
+export const demoEngines = {
+  async screen(items) {
+    return { candidates: items.map(item => ({ eventId: item.id, title: item.title, summary: item.summary,
+      reason: `${item.sourceCount} 家演示信源收录，可作为本期选题。` })) };
+  },
+  async write(event) {
+    if (event.sourceCount === 1) return { verdict: 'unverified', reason: '模拟原文无法访问，当前只能看到 RSS 摘要。', sources: [] };
+    return { verdict: 'verified', title: event.title, lead: event.summary,
+      sections: [
+        { heading: '发生了什么', body: `${event.summary}\n\n这篇稿件来自 GhostAgent 的本地演示。` },
+        { heading: '为什么值得关注', body: '这个虚构案例用于演示如何在审核页查看正文、信息卡和来源。' }
+      ],
+      sources: event.sources.map(source => ({ ...source, kind: 'report', evidence: '本地模拟信源，示例内容为虚构。' })) };
+  },
+  async layout() {
+    return { theme: 'mint', category: '产品', highlightSection: 1 };
+  }
+};
