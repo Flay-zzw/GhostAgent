@@ -1,14 +1,23 @@
-import { latestEdition } from './store.mjs';
-import { renderQuotaOverview } from './quota-page.mjs';
-import { action, candidateRows, escape, icon, sourceLink, workspace } from './ui.mjs';
+import { latestEdition } from './store.ts';
+import { renderQuotaOverview } from './quota-page.ts';
+import { action, candidateRows, escape, icon, sourceLink, workspace } from './ui.ts';
+import type { EditorialCounts, EditorialDay } from './editorial.ts';
+import type { QuotaSnapshot } from './quota.ts';
+import type { Edition, NewsEvent, SourceStatus } from './store.ts';
+
+type HomePage = {
+  hot: NewsEvent[]; edition: Edition | null; editions: string[]; status: SourceStatus[];
+  running: boolean; demo: boolean; now: number; revision: number; todayEdition: Edition | null;
+  daily: EditorialDay | null; editorialCounts: EditorialCounts; token: string; quota: QuotaSnapshot;
+};
 
 const timeZone = 'Asia/Shanghai';
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { timeZone, year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const dateAndTime = new Intl.DateTimeFormat('zh-CN', { timeZone, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const link = (url, name) => sourceLink({ url, name });
+const link = (url: string, name: string) => sourceLink({ url, name });
 
-function eventRow(event, index) {
+function eventRow(event: NewsEvent, index: number) {
   const sources = event.sources.map(source => link(source.url, source.name)).join('');
   const rank = index + 1;
   const podium = rank <= 3 ? ` rank-top-${rank}` : '';
@@ -27,7 +36,7 @@ function eventRow(event, index) {
   </li>`;
 }
 
-function dailyPanel(edition, editions, now) {
+function dailyPanel(edition: Edition | null, editions: string[], now: number) {
   const day = edition?.day ?? latestEdition(now).day;
   const date = new Date(`${day}T00:00:00Z`);
   return `<aside class="daily" id="daily" aria-labelledby="daily-title">
@@ -47,24 +56,24 @@ function dailyPanel(edition, editions, now) {
   </aside>`;
 }
 
-function metrics(status, healthy, daily, editorialCounts) {
+function metrics(status: SourceStatus[], healthy: number, daily: EditorialDay | null, editorialCounts: EditorialCounts) {
   const reviewCount = daily?.articles.filter(article => article.state === 'review').length ?? 0;
   const cards = [
     { name: 'RSS 信源', value: status.length, icon: 'rss', tone: 'blue', hint: `${healthy} / ${status.length} 个最近采集成功`, href: '/#sources' },
     { name: '今日候选', value: daily?.candidates?.length ?? '—', icon: 'radar', tone: 'violet', hint: daily?.state === 'ready' ? 'Antigravity 已完成筛选' : '等待本期选题', href: '/studio' },
     { name: '今日待审核', value: reviewCount, icon: 'edit', tone: 'amber', hint: reviewCount ? '点击进入修改正文与封面' : '暂无待审核图文', href: '/studio?state=review' },
     { name: '文章库定稿', value: editorialCounts.final ?? 0, icon: 'library', tone: 'mint', hint: '本地持久化图文归档', href: '/library' }
-  ];
+  ] as const;
   return `<div class="metrics" aria-label="工作台统计">${cards.map(card => `<a class="metric metric-${card.tone}" href="${card.href}">
     <span class="metric-top"><span class="metric-icon ${card.tone}">${icon(card.icon)}</span><span class="metric-arrow">${icon('chevron')}</span></span>
     <span class="metric-label">${card.name}</span><strong>${card.value}</strong><span class="metric-hint">${card.hint}</span>
   </a>`).join('')}</div>`;
 }
 
-function editorialPanel(todayEdition, daily, token) {
+function editorialPanel(todayEdition: Edition | null, daily: EditorialDay | null, token: string) {
   const candidates = daily?.candidates ?? [];
   let items;
-  if (todayEdition && candidates.length) {
+  if (todayEdition && daily && candidates.length) {
     items = candidateRows(candidates.slice(0, 3), todayEdition, daily, token, { compact: true });
   } else {
     const message = daily?.state === 'failed' ? '候选筛选需要重试'
@@ -81,7 +90,7 @@ function editorialPanel(todayEdition, daily, token) {
   </div>${items}</section>`;
 }
 
-function productionPanel(collection, running, daily, editorialCounts) {
+function productionPanel(collection: string, running: boolean, daily: EditorialDay | null, editorialCounts: EditorialCounts) {
   const inProgress = (editorialCounts.running ?? 0) + (editorialCounts.queued ?? 0);
   const review = editorialCounts.review ?? 0;
   const finalCount = editorialCounts.final ?? 0;
@@ -90,7 +99,7 @@ function productionPanel(collection, running, daily, editorialCounts) {
     ['spark', 'Antigravity 筛选与写稿', daily?.state === 'ready' ? '候选已生成 · 点选后开始写稿' : daily?.state === 'failed' ? '筛选失败 · 可在编辑台重试' : '等待本期候选', 'violet', daily?.state === 'failed' ? 'error' : daily?.state === 'ready' ? 'done' : 'idle'],
     ['wand', 'Codex 排版与封面', inProgress ? `制作队列中有 ${inProgress} 篇稿件` : '等待已核实的稿件', 'amber', inProgress ? 'active' : 'idle'],
     ['check', '审核与定稿', review ? `${review} 篇等待审核` : finalCount ? `累计已入库 ${finalCount} 篇定稿` : '定稿后进入文章库', 'mint', review ? 'active' : finalCount ? 'done' : 'idle']
-  ];
+  ] as const;
   return `<aside class="panel production-panel" aria-labelledby="production-heading"><div class="panel-header">
     <div><h2 id="production-heading">制作流程</h2><p>全链路自动采集、写稿与视觉排版</p></div>
   </div><ol class="pipeline">${pipeline.map(([glyph, name, hint, tone, stageState]) => `<li class="pipeline-${stageState}">
@@ -98,7 +107,7 @@ function productionPanel(collection, running, daily, editorialCounts) {
   </li>`).join('')}</ol></aside>`;
 }
 
-export function renderPage({ hot, edition, editions, status, running, demo, now, revision, todayEdition, daily, editorialCounts, token, quota }) {
+export function renderPage({ hot, edition, editions, status, running, demo, now, revision, todayEdition, daily, editorialCounts, token, quota }: HomePage) {
   const checked = status.map(source => source.checked_at ?? 0);
   const last = Math.max(0, ...checked);
   const healthy = status.filter(source => source.checked_at && !source.error).length;
@@ -155,7 +164,7 @@ export function renderPage({ hot, edition, editions, status, running, demo, now,
       }).join('')}</ul>
     </section>
   `;
-  const busy = running || ['queued', 'running'].includes(daily?.state) || !!(editorialCounts.running || editorialCounts.queued);
+  const busy = running || daily?.state === 'queued' || daily?.state === 'running' || !!(editorialCounts.running || editorialCounts.queued);
   const headerAction = action('/collect', token, `${icon('refresh')}${running ? '正在采集' : '立即采集'}`, { style: 'secondary', disabled: running });
   return workspace('工作台', content, {
     demo, revision, current: 'home', poll: true, collecting: busy, headerAction,

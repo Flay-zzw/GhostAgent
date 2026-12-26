@@ -4,12 +4,14 @@
 
 ## 启动
 
-在此目录打开终端。需要 Node.js 22.11 或更新版本。
+在此目录打开终端。后端使用 TypeScript，需要 Node.js 22.11 或更新版本。
 
 ```sh
 npm ci
 npm start
 ```
+
+Node.js 直接运行 TypeScript 源文件。在本地开发时，可运行 `npm run typecheck` 检查类型，运行 `npm test` 执行测试。
 
 打开 [http://127.0.0.1:3000](http://127.0.0.1:3000)。服务会立即抓取 `sources.json` 里的 12 个公开信源，之后默认每 30 分钟采集一次。保持进程运行即可自动更新。SQLite 数据库默认在 `data/ai-pulse.sqlite`。启动后网页暂时空白时可查看底部的信源状态。
 

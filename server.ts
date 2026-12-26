@@ -3,15 +3,19 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canonicalUrl, fetchFeed } from './feed.mjs';
-import { HOUR, latestEdition, openStore } from './store.mjs';
-import { demoEngines, demoFeed, demoSources } from './demo.mjs';
-import { renderPage } from './page.mjs';
-import { renderQuotaOverview, renderQuotaPage } from './quota-page.mjs';
-import { createQuotaMonitor } from './quota.mjs';
-import { startOfficialQQ } from './qq-adapter.mjs';
-import { handleStudio, readForm } from './studio.mjs';
-import { startWorkflow } from './workflow.mjs';
+import { canonicalUrl, fetchFeed } from './feed.ts';
+import { HOUR, latestEdition, openStore } from './store.ts';
+import { demoEngines, demoFeed, demoSources } from './demo.ts';
+import { renderPage } from './page.ts';
+import { renderQuotaOverview, renderQuotaPage } from './quota-page.ts';
+import { createQuotaMonitor } from './quota.ts';
+import { startOfficialQQ } from './qq-adapter.ts';
+import { handleStudio, readForm } from './studio.ts';
+import { startWorkflow } from './workflow.ts';
+import type { AddressInfo } from 'node:net';
+import type { FeedResult, FeedSource } from './feed.ts';
+import type { Store } from './store.ts';
+import type { SendResponse } from './studio.ts';
 
 const startedAt = Date.now();
 const demo = process.argv.includes('--demo');
@@ -20,7 +24,7 @@ const intervalMs = Number(process.env.POLL_MINUTES ?? 30) * 60_000;
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须是 0–65535 的整数');
 if (!Number.isFinite(intervalMs) || intervalMs < 1000 || intervalMs > 24 * HOUR) throw new Error('POLL_MINUTES 换算后必须在 1 秒到 24 小时之间');
 const config = process.env.SOURCES_FILE ?? fileURLToPath(new URL('./sources.json', import.meta.url));
-const configured = demo ? [] : JSON.parse(readFileSync(config, 'utf8'));
+const configured: FeedSource[] = demo ? [] : JSON.parse(readFileSync(config, 'utf8'));
 if (!Array.isArray(configured) || (!demo && configured.length === 0)) throw new Error('sources.json 必须包含至少一个 RSS 信源');
 const seen = new Set();
 for (const source of configured) {
@@ -32,7 +36,7 @@ for (const source of configured) {
   seen.add(source.id);
 }
 
-const assets = new Map([
+const assets = new Map<string, [type: string, body: Buffer]>([
   ['/style.css', ['text/css; charset=utf-8', readFileSync(new URL('./public/style.css', import.meta.url))]],
   ['/status.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/status.js', import.meta.url))]],
   ['/usage.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/usage.js', import.meta.url))]]
@@ -44,20 +48,20 @@ if (!demo) mkdirSync(dirname(dbPath), { recursive: true });
 
 let running = true;
 let closing = false;
-let timer;
-let dailyTimer;
-let sources;
-let store;
-let workflow;
-let qq;
-let activeCollection;
+let timer: NodeJS.Timeout | undefined;
+let dailyTimer: NodeJS.Timeout | undefined;
+let sources: FeedSource[];
+let store: Store;
+let workflow: ReturnType<typeof startWorkflow>;
+let qq: ReturnType<typeof startOfficialQQ> | undefined;
+let activeCollection: Promise<void> | undefined;
 let revision = 0;
 let collectedSuccessfully = false;
 const token = randomUUID();
 const quotaMonitor = createQuotaMonitor({ demo });
 const onChange = () => { revision++; };
 
-function publishEdition(now) {
+function publishEdition(now: number) {
   store.publish(now);
   if (collectedSuccessfully && !closing) workflow.queueLatest(now);
 }
@@ -66,11 +70,13 @@ async function collect() {
   running = true;
   const now = Date.now();
   try {
-    const results = await Promise.all(sources.map(async source => {
+    const results = await Promise.all(sources.map(async (source): Promise<FeedResult> => {
       try {
         return { source, data: await fetchFeed(source, store.sourceState(source.id), now) };
       } catch (error) {
-        return { source, error: error.cause?.code ? `${error.message} (${error.cause.code})` : error.message };
+        const message = error instanceof Error ? error.message : String(error);
+        const code = error instanceof Error ? (error.cause as NodeJS.ErrnoException | undefined)?.code : undefined;
+        return { source, error: code ? `${message} (${code})` : message };
       }
     }));
     const added = store.ingest(results, now);
@@ -101,14 +107,14 @@ function scheduleDaily() {
         revision++;
       }
     } catch (error) {
-      console.error('[日报]', error.message);
+      console.error('[日报]', error instanceof Error ? error.message : String(error));
     } finally {
       if (!closing) scheduleDaily();
     }
   }, nextCutoff - Date.now() + 100);
 }
 
-function send(request, response, status, type, body) {
+const send: SendResponse = (request, response, status, type, body) => {
   response.writeHead(status, {
     'Content-Type': type,
     'Cache-Control': 'no-store',
@@ -116,16 +122,16 @@ function send(request, response, status, type, body) {
     'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
   });
   response.end(request.method === 'HEAD' ? undefined : body);
-}
+};
 
 const server = createServer(async (request, response) => {
   try {
-    const localPort = server.address()?.port;
+    const localPort = (server.address() as AddressInfo | null)?.port;
     const portSuffix = localPort === 80 ? '' : `:${localPort}`;
-    if (![ `127.0.0.1${portSuffix}`, `localhost${portSuffix}` ].includes(request.headers.host)) {
+    if (![ `127.0.0.1${portSuffix}`, `localhost${portSuffix}` ].includes(request.headers.host ?? '')) {
       return send(request, response, 403, 'text/plain; charset=utf-8', '请从本机地址打开 GhostAgent');
     }
-    const url = new URL(request.url, 'http://localhost');
+    const url = new URL(request.url ?? '/', 'http://localhost');
     if (request.method === 'POST' && url.pathname === '/collect') {
       const form = await readForm(request);
       if (!form) return send(request, response, 400, 'text/plain; charset=utf-8', '表单格式无效');
@@ -149,7 +155,7 @@ const server = createServer(async (request, response) => {
       response.setHeader('Location', '/usage');
       return send(request, response, 303, 'text/plain; charset=utf-8', '正在刷新额度');
     }
-    if (!['GET', 'HEAD'].includes(request.method)) {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
       response.setHeader('Allow', 'GET, HEAD');
       return send(request, response, 405, 'text/plain; charset=utf-8', '仅支持 GET 和 HEAD');
     }
@@ -179,13 +185,13 @@ const server = createServer(async (request, response) => {
       todayEdition: store.edition(today), daily: store.editorial.day(today), editorialCounts: store.editorial.counts(), token, quota: quotaMonitor.snapshot() });
     return send(request, response, 200, 'text/html; charset=utf-8', page);
   } catch (error) {
-    console.error('[HTTP]', error.message);
+    console.error('[HTTP]', error instanceof Error ? error.message : String(error));
     return send(request, response, 500, 'text/plain; charset=utf-8', '页面暂不可用');
   }
 });
 
 server.listen(port, '127.0.0.1', () => {
-  const origin = `http://127.0.0.1:${server.address().port}`;
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   sources = demo ? demoSources(origin) : configured;
   store = openStore(dbPath, sources);
   workflow = startWorkflow(store, { engines: demo ? demoEngines : undefined, onChange });
@@ -204,7 +210,7 @@ function shutdown() {
   closing = true;
   clearTimeout(timer);
   clearTimeout(dailyTimer);
-  const closed = new Promise(resolve => server.close(resolve));
+  const closed = new Promise<void>(resolve => server.close(() => resolve()));
   void Promise.allSettled([closed, activeCollection, workflow?.close(), quotaMonitor.close(), qq?.close()]).then(() => store?.close());
 }
 

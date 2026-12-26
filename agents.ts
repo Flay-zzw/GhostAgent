@@ -9,14 +9,18 @@ const agentFiles = ['schema.json', 'settings.json', 'result.json'];
 const maximumOutput = 3 * 1024 * 1024;
 export const agentTimeout = 4 * 60_000;
 
-export function runCommand(command, args, { cwd, input = '', signal, timeout = agentTimeout, env = process.env } = {}) {
-  return new Promise((resolve, reject) => {
+type AgentOptions = { signal?: AbortSignal; timeout?: number };
+type CommandOptions = AgentOptions & { cwd?: string; input?: string; env?: NodeJS.ProcessEnv };
+type EditorOptions = AgentOptions & { domains?: string[]; textOnly?: boolean };
+
+export function runCommand(command: string, args: string[], { cwd, input = '', signal, timeout = agentTimeout, env = process.env }: CommandOptions = {}) {
+  return new Promise<string>((resolve, reject) => {
     const child = spawn(command, args, { cwd, env, windowsHide: true });
-    const stdout = [];
+    const stdout: Buffer[] = [];
     let size = 0;
     let stderr = '';
-    let failure;
-    const cancel = message => {
+    let failure: Error | undefined;
+    const cancel = (message: string) => {
       failure ??= new Error(message);
       child.kill();
     };
@@ -33,7 +37,7 @@ export function runCommand(command, args, { cwd, input = '', signal, timeout = a
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-5000); });
     child.stdin.on('error', () => {}); // A process that exits early closes stdin before reporting its error.
     child.on('error', error => {
-      failure ??= error.code === 'ENOENT'
+      failure ??= (error as NodeJS.ErrnoException).code === 'ENOENT'
         ? new Error(`找不到 ${command}。请检查安装位置和 PATH。`)
         : error;
     });
@@ -51,7 +55,7 @@ export function runCommand(command, args, { cwd, input = '', signal, timeout = a
   });
 }
 
-async function inAgentDirectory(schema, run) {
+async function inAgentDirectory<T>(schema: object, run: (directory: string, schemaPath: string) => Promise<T>) {
   const directory = await mkdtemp(join(tmpdir(), 'ghostagent-'));
   const schemaPath = join(directory, 'schema.json');
   try {
@@ -70,7 +74,7 @@ export const agyBinary = process.env.AGY_BIN || [projectAgy, defaultAgy].find(pa
 export const codexBinary = process.env.CODEX_BIN || 'codex';
 export const agentEnvironment = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^QQ_/i.test(key)));
 
-export function runAntigravity(prompt, schema, { signal, domains = [], timeout } = {}) {
+export function runAntigravity<T = unknown>(prompt: string, schema: object, { signal, domains = [], timeout }: EditorOptions = {}): Promise<T> {
   return inAgentDirectory(schema, async (cwd, schemaPath) => {
     const settings = join(cwd, 'settings.json');
     await writeFile(settings, JSON.stringify({
@@ -93,7 +97,7 @@ export function runAntigravity(prompt, schema, { signal, domains = [], timeout }
   });
 }
 
-export function runCodex(prompt, schema, { signal, timeout, textOnly = false } = {}) {
+export function runCodex<T = unknown>(prompt: string, schema: object, { signal, timeout, textOnly = false }: EditorOptions = {}): Promise<T> {
   return inAgentDirectory(schema, async (cwd, schemaPath) => {
     const result = join(cwd, 'result.json');
     const restrictions = textOnly ? ['--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'browser_use',

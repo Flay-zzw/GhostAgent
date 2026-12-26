@@ -2,15 +2,29 @@ import { existsSync, readFileSync, mkdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { QQBot } from '@tencent-connect/qqbot-nodejs';
-import { latestEdition } from './store.mjs';
-import { repositoryTasks } from './qq-git.mjs';
-import { openQQStore } from './qq-store.mjs';
-import { createQQController } from './qq.mjs';
+import { latestEdition } from './store.ts';
+import { repositoryTasks } from './qq-git.ts';
+import { openQQStore } from './qq-store.ts';
+import { createQQController } from './qq.ts';
+import type { QQTransport } from './qq.ts';
+import type { RepositoryProject } from './qq-git.ts';
+import type { QuotaMonitor } from './quota.ts';
+import type { Store } from './store.ts';
+import type { startWorkflow } from './workflow.ts';
 
-function readConfig(env) {
+type QQConfig = {
+  appId?: unknown; appSecret?: unknown; pairCode?: unknown; ownerOpenId?: unknown;
+  allowProactive?: boolean; projects?: Record<string, RepositoryProject>;
+};
+type OfficialQQOptions = {
+  store: Store; workflow: ReturnType<typeof startWorkflow>; quota: QuotaMonitor;
+  onChange: () => void; env?: NodeJS.ProcessEnv; now?: () => number;
+};
+
+function readConfig(env: NodeJS.ProcessEnv) {
   const defaultFile = fileURLToPath(new URL('./data/qq-config.json', import.meta.url));
   const file = resolve(env.QQ_CONFIG_FILE || defaultFile);
-  const config = env.QQ_CONFIG_FILE || existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const config: QQConfig = env.QQ_CONFIG_FILE || existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const appId = String(env.QQ_APP_ID || config.appId || '');
   const appSecret = env.QQ_APP_SECRET || config.appSecret;
   if (!appId && !appSecret) return null;
@@ -19,10 +33,10 @@ function readConfig(env) {
   if (pairCode && (typeof pairCode !== 'string' || !/^[A-Za-z0-9_-]{20,100}$/.test(pairCode))) {
     throw new Error('绑定码须为 20 位以上的随机字母、数字、下划线或连字符。');
   }
-  return { ...config, appId, appSecret, pairCode };
+  return { ...config, appId, appSecret, pairCode: typeof pairCode === 'string' ? pairCode : undefined };
 }
 
-export function startOfficialQQ({ store, workflow, quota, onChange, env = process.env, now = Date.now }) {
+export function startOfficialQQ({ store, workflow, quota, onChange, env = process.env, now = Date.now }: OfficialQQOptions) {
   let config;
   try { config = readConfig(env); } catch { console.warn('[QQ] 无法读取本机机器人配置。'); return null; }
   if (!config) return null;
@@ -42,7 +56,7 @@ export function startOfficialQQ({ store, workflow, quota, onChange, env = proces
   }
 
   const bot = new QQBot({ appId: config.appId, appSecret: config.appSecret, intents: 1 << 25 });
-  const transport = { async send(target, text) {
+  const transport: QQTransport = { async send(target, text) {
     await bot.sendText({ scope: 'c2c', ...target }, text);
     console.log(`[QQ] ${target.msgId ? '私聊回复' : '主动消息'}已送达。`);
   } };
@@ -56,7 +70,10 @@ export function startOfficialQQ({ store, workflow, quota, onChange, env = proces
         const daily = store.editorial.day(edition.day);
         if (daily?.state !== 'ready') return edition;
         const items = new Map(edition.items.map(item => [item.id, item]));
-        return { day: edition.day, items: daily.candidates.map(({ eventId, title, summary }) => ({ ...items.get(eventId), title, summary })) };
+        return { day: edition.day, items: (daily.candidates ?? []).flatMap(({ eventId, title, summary }) => {
+          const item = items.get(eventId);
+          return item ? [{ ...item, title, summary }] : [];
+        }) };
       },
       article: id => store.editorial.article(id),
       pick(day, eventId) {

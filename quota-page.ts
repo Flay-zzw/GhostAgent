@@ -1,6 +1,8 @@
 import { countdownLabel } from './public/usage.js';
-import { quotaRefreshMs } from './quota.mjs';
-import { action, escape, icon, workspace } from './ui.mjs';
+import { quotaRefreshMs } from './quota.ts';
+import { action, escape, icon, workspace } from './ui.ts';
+import type { WorkspaceBadges } from './ui.ts';
+import type { QuotaSnapshot, QuotaWindow } from './quota.ts';
 
 const dates = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
@@ -9,32 +11,35 @@ const clocks = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
 });
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
-const windows = [['short', '5 小时'], ['week', '一周']];
+const windows = [['short', '5 小时'], ['week', '一周']] as const;
 const services = [
   { id: 'codex', name: 'Codex', symbol: 'gauge', tone: 'mint' },
   { id: 'antigravity', name: 'Antigravity', symbol: 'spark', tone: 'violet' }
-];
+] as const;
 const groupNames = new Map([['Codex 共享额度', '账号共享额度'], ['Gemini Models', 'Gemini 模型'], ['Claude and GPT models', 'Claude 和 GPT 模型']]);
-const showGroup = name => groupNames.get(name) ?? name;
-const ratio = remaining => percent.format(remaining / 100);
-const time = (value, formatter) => `<time datetime="${new Date(value).toISOString()}">${formatter.format(value)}</time>`;
+const showGroup = (name: string) => groupNames.get(name) ?? name;
+const ratio = (remaining: number) => percent.format(remaining / 100);
+const time = (value: number, formatter: Intl.DateTimeFormat) => `<time datetime="${new Date(value).toISOString()}">${formatter.format(value)}</time>`;
 
-function quotaLevel(remaining) {
-  if (!Number.isFinite(remaining)) return 'unknown';
+function quotaLevel(remaining: number | null | undefined) {
+  if (remaining == null || !Number.isFinite(remaining)) return 'unknown';
   if (remaining <= 5) return 'critical';
   if (remaining <= 15) return 'low';
   return 'healthy';
 }
 
-function quotaRows(snapshot) {
+function quotaRows(snapshot: QuotaSnapshot) {
   return services.flatMap(service => {
     const provider = snapshot.providers[service.id];
-    const groups = provider.groups.length ? provider.groups : [{ name: '', windows: {} }];
+    const groups: typeof provider.groups = provider.groups.length ? provider.groups : [{ name: '', windows: {} }];
     return groups.map(group => ({ service, provider, group }));
   });
 }
 
-function activeWindows(rows, now) {
+type QuotaRows = ReturnType<typeof quotaRows>;
+type QuotaTableOptions = { now: number; loading: boolean; demo: boolean; compact: boolean };
+
+function activeWindows(rows: QuotaRows, now: number) {
   return rows.filter(({ provider }) => !provider.error).flatMap(({ service, group }) =>
     windows.flatMap(([key, label]) => {
       const window = group.windows[key];
@@ -43,8 +48,9 @@ function activeWindows(rows, now) {
     }));
 }
 
-function quotaAlerts(rows, now) {
+function quotaAlerts(rows: QuotaRows, now: number) {
   const alerts = activeWindows(rows, now)
+    .filter((window): window is typeof window & { remaining: number } => window.remaining !== null)
     .filter(window => ['low', 'critical'].includes(quotaLevel(window.remaining)))
     .sort((a, b) => a.remaining - b.remaining);
   if (!alerts.length) return '';
@@ -56,10 +62,10 @@ function quotaAlerts(rows, now) {
   </aside>`;
 }
 
-function quotaCell(rowLabel, label, window, now) {
+function quotaCell(rowLabel: string, label: string, window: QuotaWindow | undefined, now: number) {
   const remaining = window?.remaining;
   const resetAt = window?.resetAt;
-  const known = Number.isFinite(remaining);
+  const known = remaining != null && Number.isFinite(remaining);
   const level = quotaLevel(remaining);
   const badge = level === 'critical' ? '接近用尽' : level === 'low' ? '额度偏低' : '';
   return `<td class="quota-cell quota-cell-${level}"><div class="quota-cell-body">
@@ -74,7 +80,7 @@ function quotaCell(rowLabel, label, window, now) {
   </div></td>`;
 }
 
-function quotaRow({ service, provider, group }, { now, loading, demo, compact }) {
+function quotaRow({ service, provider, group }: QuotaRows[number], { now, loading, demo, compact }: QuotaTableOptions) {
   const { error, checkedAt } = provider;
   const note = demo ? '演示模式' : error ? checkedAt ? '查询失败 · 上次结果' : '查询失败'
     : checkedAt ? '已连接' : loading ? '查询中' : '尚未查询';
@@ -95,7 +101,7 @@ function quotaRow({ service, provider, group }, { now, loading, demo, compact })
   </tr>`;
 }
 
-function quotaTable(rows, options) {
+function quotaTable(rows: QuotaRows, options: QuotaTableOptions) {
   return `<div class="quota-table-scroll"><table class="quota-table">
     <caption class="visually-hidden">Codex 和 Antigravity 的 5 小时及一周剩余额度，重置时刻为北京时间</caption>
     <colgroup><col class="quota-tool-col"><col><col>${options.compact ? '' : '<col class="quota-query-col">'}</colgroup>
@@ -105,7 +111,7 @@ function quotaTable(rows, options) {
   </table></div>`;
 }
 
-export function renderQuotaOverview(snapshot, { demo = false, now = Date.now() } = {}) {
+export function renderQuotaOverview(snapshot: QuotaSnapshot, { demo = false, now = Date.now() } = {}) {
   const { revision, loading } = snapshot;
   const rows = quotaRows(snapshot);
   const hasData = rows.some(({ provider }) => provider.checkedAt);
@@ -119,12 +125,12 @@ export function renderQuotaOverview(snapshot, { demo = false, now = Date.now() }
   </section>`;
 }
 
-export function renderQuotaPage(snapshot, { token, demo = false, badges = {} }) {
+export function renderQuotaPage(snapshot: QuotaSnapshot, { token, demo = false, badges = {} }: { token: string; demo?: boolean; badges?: WorkspaceBadges }) {
   const now = Date.now();
   const { revision, loading, providers } = snapshot;
   const rows = quotaRows(snapshot);
   const usableProviders = services.filter(({ id }) => providers[id].checkedAt && !providers[id].error).length;
-  const next = activeWindows(rows, now).filter(window => window.resetAt)
+  const next = activeWindows(rows, now).filter((window): window is typeof window & { resetAt: number } => Boolean(window.resetAt))
     .sort((a, b) => a.resetAt - b.resetAt)[0];
   const headerAction = demo ? '' : action('/usage/refresh', token, `${icon('refresh')}${loading ? '正在刷新' : '刷新额度'}`, { style: 'secondary', disabled: loading });
   const metrics = `<div class="quota-overview"><div class="quota-overview-item"><span class="quota-overview-icon">${icon('gauge')}</span><div><span>额度来源</span>

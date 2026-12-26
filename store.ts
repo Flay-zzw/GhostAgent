@@ -1,15 +1,26 @@
 import { DatabaseSync } from 'node:sqlite';
-import { openEditorialStore } from './editorial.mjs';
+import { openEditorialStore } from './editorial.ts';
+import type { FeedResult, FeedSource } from './feed.ts';
+
+export type SourceLink = { name: string; url: string };
+type RankedEvent = SourceLink & { id: number; title: string; summary: string; latest: number; sourceCount: number };
+export type NewsEvent = RankedEvent & { sources: SourceLink[] };
+export type Edition = { day: string; items: NewsEvent[] };
+export type SourceStatus = {
+  id: string; name: string; feed_url: string; publisher: string; official: number;
+  etag: string | null; modified: string | null; checked_at: number | null; error: string | null;
+};
+export type Store = ReturnType<typeof openStore>;
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'this', 'that', 'now', 'its']);
 
-function titleKey(title) {
+function titleKey(title: string) {
   return title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
-function titleTokens(key) {
+function titleTokens(key: string) {
   const tokens = key.replace(/\p{Script=Han}+/gu, characters => {
     const letters = [...characters];
     return ` ${letters.map((letter, index) => letters[index + 1] ? letter + letters[index + 1] : '').join(' ')} `;
@@ -17,7 +28,7 @@ function titleTokens(key) {
   return new Set(tokens.filter(word => word && !STOP_WORDS.has(word)));
 }
 
-function candidateScore(a, b) {
+function candidateScore(a: ReturnType<typeof matchable>, b: ReturnType<typeof matchable>) {
   if (a.key === b.key) return a.key.length >= 12 ? 1 : 0;
   if (a.tokens.size < 4 || b.tokens.size < 4) return 0;
   // Model/version numbers often distinguish otherwise nearly identical announcements.
@@ -27,19 +38,19 @@ function candidateScore(a, b) {
   return shared / (a.tokens.size + b.tokens.size - shared);
 }
 
-function matchable(title) {
+function matchable(title: string) {
   const key = titleKey(title);
   return { key, tokens: titleTokens(key), numbers: [...title.matchAll(/\p{N}+(?:\.\p{N}+)*/gu)].map(m => m[0]).sort().join(' ') };
 }
 
-export function latestEdition(now) {
+export function latestEdition(now: number) {
   // Beijing time is UTC+08:00. 08:00 there corresponds to 00:00 UTC.
   const date = new Date(now);
   const cutoff = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
   return { day: new Date(cutoff).toISOString().slice(0, 10), cutoff };
 }
 
-export function openStore(filename, sources) {
+export function openStore(filename: string, sources: FeedSource[]) {
   const db = new DatabaseSync(filename);
   db.exec(`
     PRAGMA busy_timeout = 5000;
@@ -94,8 +105,8 @@ export function openStore(filename, sources) {
       WHERE a.event_id = ? AND a.published_at >= ? AND a.published_at <= ?
     ) SELECT name, url FROM ranked WHERE place=1 ORDER BY url = ? DESC, name LIMIT 10
   `);
-  const orderedEvents = (from, to, limit) => ranking.all(from, to, limit).map(event => ({
-    ...event, sources: coverage.all(event.url, event.id, from, to, event.url)
+  const orderedEvents = (from: number, to: number, limit: number): NewsEvent[] => (ranking.all(from, to, limit) as RankedEvent[]).map(event => ({
+    ...event, sources: coverage.all(event.url, event.id, from, to, event.url) as SourceLink[]
   }));
   const editionByDay = db.prepare('SELECT day, items FROM editions WHERE day=?');
   const previousEditions = db.prepare('SELECT day FROM editions ORDER BY day DESC LIMIT 14');
@@ -103,16 +114,16 @@ export function openStore(filename, sources) {
 
   return {
     editorial: openEditorialStore(db),
-    sourceState: id => sourceState.get(id),
-    status: () => sources.map(({ id }) => sourceState.get(id)),
-    ingest(results, now) {
+    sourceState: (id: string) => sourceState.get(id) as SourceStatus | undefined,
+    status: () => sources.map(({ id }) => sourceState.get(id) as SourceStatus),
+    ingest(results: FeedResult[], now: number) {
       let added = 0;
       db.exec('BEGIN IMMEDIATE');
       try {
         const entries = [];
         for (const { source, data, error } of results) {
           if (sourceState.get(source.id)?.feed_url !== source.url) continue;
-          if (error) {
+          if (!data) {
             failSource.run(now, error, source.id, source.url);
             continue;
           }
@@ -120,7 +131,8 @@ export function openStore(filename, sources) {
           for (const article of data.articles) entries.push({ source, article });
         }
         entries.sort((a, b) => Number(Boolean(b.source.official)) - Number(Boolean(a.source.official)) || a.article.publishedAt - b.article.publishedAt);
-        const recent = matchingTitles.all(now - 6 * DAY, now + 5 * 60_000).map(row => ({ ...row, ...matchable(row.title) }));
+        const matches = matchingTitles.all(now - 6 * DAY, now + 5 * 60_000) as { event_id: number; title: string; published_at: number }[];
+        const recent = matches.map(({ title, ...row }) => ({ ...row, ...matchable(title) }));
         for (const { source, article } of entries) {
           if (article.publishedAt < now - 3 * DAY || knownArticle.get(article.url)) continue;
           const title = matchable(article.title);
@@ -146,17 +158,17 @@ export function openStore(filename, sources) {
         throw error;
       }
     },
-    hot: now => orderedEvents(now - 48 * HOUR, now, 20),
-    publish(now) {
+    hot: (now: number) => orderedEvents(now - 48 * HOUR, now, 20),
+    publish(now: number) {
       const { day, cutoff } = latestEdition(now);
       if (editionByDay.get(day)) return;
       const items = orderedEvents(cutoff - DAY, cutoff - 1, 10);
       if (items.length) saveEdition.run(day, now, JSON.stringify(items));
     },
-    editions: () => previousEditions.all().map(row => row.day),
-    edition(day) {
+    editions: () => (previousEditions.all() as { day: string }[]).map(row => row.day),
+    edition(day: string | null | undefined): Edition | null {
       if (!day) return null;
-      const edition = editionByDay.get(day);
+      const edition = editionByDay.get(day) as { day: string; items: string } | undefined;
       return edition ? { day: edition.day, items: JSON.parse(edition.items) } : null;
     },
     close: () => db.close()

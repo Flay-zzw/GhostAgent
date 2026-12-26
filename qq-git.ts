@@ -1,24 +1,28 @@
 import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import { agentEnvironment, runCommand } from './agents.mjs';
+import { agentEnvironment, runCommand } from './agents.ts';
 
 export class CommandError extends Error {}
 
+export type RepositoryProject = { path: string; remote: string; branch: string; files: string[] };
+export type PublishPlan = { alias: string; message: string; head: string; tree: string; files: string[]; branch: string; remote: string };
+export type RepositoryTasks = ReturnType<typeof repositoryTasks>;
+
 const github = /^(?:https:\/\/github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+$/i;
 const branchName = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$/;
-const allowedFile = path => typeof path === 'string' && path.length <= 200 && !isAbsolute(path) &&
+const allowedFile = (path: unknown) => typeof path === 'string' && path.length <= 200 && !isAbsolute(path) &&
   !/[\\:\x00-\x1f]/.test(path) && path.split('/').every(part => part && part !== '.' && part !== '..');
-const normalize = path => process.platform === 'win32' ? path.replaceAll('\\', '/').toLowerCase() : path;
+const normalize = (path: string) => process.platform === 'win32' ? path.replaceAll('\\', '/').toLowerCase() : path;
 
-export function repositoryTasks(projects, { run = runCommand } = {}) {
-  async function inspect(alias, signal) {
+export function repositoryTasks(projects: Record<string, RepositoryProject>, { run = runCommand } = {}) {
+  async function inspect(alias: string, signal: AbortSignal) {
     const project = Object.hasOwn(projects, alias) ? projects[alias] : null;
     if (!project || !isAbsolute(project.path ?? '') || !github.test(project.remote ?? '') ||
         !branchName.test(project.branch ?? '') || !Array.isArray(project.files) || !project.files.length ||
         !project.files.every(allowedFile)) throw new CommandError('这个仓库尚未配置可提交的分支和文件。');
     const cwd = await realpath(project.path);
-    const execute = (...args) => run('git', ['-C', cwd, ...args], { signal, timeout: 30_000, env: agentEnvironment() });
-    const git = async (...args) => (await execute(...args)).trim();
+    const execute = (...args: string[]) => run('git', ['-C', cwd, ...args], { signal, timeout: 30_000, env: agentEnvironment() });
+    const git = async (...args: string[]) => (await execute(...args)).trim();
     const root = await realpath(await git('rev-parse', '--show-toplevel'));
     if (normalize(root) !== normalize(cwd)) throw new CommandError('项目路径须指向 Git 仓库根目录。');
     await git('check-ref-format', '--branch', project.branch);
@@ -35,13 +39,13 @@ export function repositoryTasks(projects, { run = runCommand } = {}) {
   }
 
   return {
-    async preview(alias, message, signal) {
+    async preview(alias: string, message: string, signal: AbortSignal): Promise<PublishPlan> {
       const { head, tree, files, branch, remote } = await inspect(alias, signal);
       return { alias, message, head, tree, files, branch, remote };
     },
-    async publish(plan, signal) {
+    async publish(plan: PublishPlan, signal: AbortSignal) {
       const { git, ...current } = await inspect(plan.alias, signal);
-      if (['head', 'tree', 'branch', 'remote'].some(key => current[key] !== plan[key])) {
+      if ((['head', 'tree', 'branch', 'remote'] as const).some(key => current[key] !== plan[key])) {
         throw new CommandError('仓库在确认前发生了变化，请重新创建提交预览。');
       }
       const ref = `refs/heads/${current.branch}`;

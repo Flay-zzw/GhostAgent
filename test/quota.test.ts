@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { countdownLabel } from '../public/usage.js';
-import { renderQuotaOverview, renderQuotaPage } from '../quota-page.mjs';
-import { antigravityQuotaGroups, codexQuotaGroups, createQuotaMonitor } from '../quota.mjs';
+import { renderQuotaOverview, renderQuotaPage } from '../quota-page.ts';
+import { antigravityQuotaGroups, codexQuotaGroups, createQuotaMonitor } from '../quota.ts';
+import type { QuotaSnapshot } from '../quota.ts';
 
 test('额度归一化区分 Codex 已用比例与 Antigravity 剩余比例', () => {
   const reset = '2026-12-21T02:55:52Z';
@@ -22,9 +23,9 @@ test('额度归一化区分 Codex 已用比例与 Antigravity 剩余比例', () 
     { name: 'Claude and GPT models', buckets: [{ window: '5h', remaining_fraction: 1 }] }
   ] } } });
   assert.equal(antigravity.length, 2);
-  assert.equal(Math.round(antigravity[0].windows.week.remaining), 7);
-  assert.equal(antigravity[0].windows.short.resetAt, null);
-  assert.equal(antigravity[1].windows.short.remaining, 100);
+  assert.equal(Math.round(antigravity[0].windows.week?.remaining ?? NaN), 7);
+  assert.equal(antigravity[0].windows.short?.resetAt, null);
+  assert.equal(antigravity[1].windows.short?.remaining, 100);
   assert.equal(antigravity[1].windows.week, undefined);
   assert.equal(countdownLabel(resetAt, resetAt - 90 * 60_000), '1 小时 30 分钟');
   assert.equal(countdownLabel(resetAt, resetAt), '已到重置时间');
@@ -36,12 +37,12 @@ test('合并并发刷新，单个服务失败时保留上一次成功数据', as
   const monitor = createQuotaMonitor({ readers: {
     async codex() {
       codexCalls++;
-      return [{ name: 'Codex', windows: { week: { remaining: 100 - codexCalls } } }];
+      return [{ name: 'Codex', windows: { week: { remaining: 100 - codexCalls, resetAt: null } } }];
     },
     async antigravity() {
       agyCalls++;
       if (agyCalls === 2) throw new Error('测试网络错误');
-      return [{ name: 'Gemini', windows: { week: { remaining: 7 } } }];
+      return [{ name: 'Gemini', windows: { week: { remaining: 7, resetAt: null } } }];
     }
   } });
   const first = monitor.refresh();
@@ -53,15 +54,15 @@ test('合并并发刷新，单个服务失败时保留上一次成功数据', as
   await monitor.refresh({ force: true });
   const { providers } = monitor.snapshot();
   assert.equal(providers.antigravity.checkedAt, firstUpdate);
-  assert.equal(providers.antigravity.groups[0].windows.week.remaining, 7);
+  assert.equal(providers.antigravity.groups[0].windows.week?.remaining, 7);
   assert.equal(providers.antigravity.error, '测试网络错误');
-  assert.equal(providers.codex.groups[0].windows.week.remaining, 98);
+  assert.equal(providers.codex.groups[0].windows.week?.remaining, 98);
   await monitor.close();
 });
 
 test('首页和监控页复用额度表，低额度按等级提示，失败时标记旧数据', () => {
   const now = Date.now();
-  const providers = {
+  const providers: QuotaSnapshot['providers'] = {
     codex: { checkedAt: now, error: null, groups: [{ name: 'Codex 共享额度', windows: {
       short: { remaining: 15, resetAt: now + 3_600_000 }, week: { remaining: 80, resetAt: null }
     } }] },

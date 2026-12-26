@@ -7,15 +7,20 @@
     "node": ">=22.11.0"
   },
   "scripts": {
-    "start": "node --experimental-sqlite server.mjs",
-    "demo": "node --experimental-sqlite server.mjs --demo",
-    "check:agents": "node check-agents.mjs",
-    "test": "node --experimental-sqlite --test"
+    "start": "node --experimental-strip-types --experimental-sqlite server.ts",
+    "demo": "node --experimental-strip-types --experimental-sqlite server.ts --demo",
+    "check:agents": "node --experimental-strip-types check-agents.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --experimental-sqlite --test \"test/*.test.ts\""
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",
     "@tencent-connect/qqbot-nodejs": "^1.1.0",
     "entities": "^6.0.1",
     "saxes": "^6.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "~5.9.3"
   }
 }

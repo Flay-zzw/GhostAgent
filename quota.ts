@@ -1,41 +1,59 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { agentEnvironment, agyBinary, codexBinary, runCommand } from './agents.mjs';
+import { agentEnvironment, agyBinary, codexBinary, runCommand } from './agents.ts';
 
 export const quotaRefreshMs = 60_000;
 const requestTimeout = 20_000;
-const windowKeys = new Map([[300, 'short'], [10_080, 'week']]);
-const agyWindows = new Map([['5h', 'short'], ['weekly', 'week']]);
-const clamp = percent => Math.max(0, Math.min(100, percent));
+type WindowKey = 'short' | 'week';
+export type QuotaWindow = { remaining: number | null; resetAt: number | null };
+type QuotaGroup = { name: string; models?: string; windows: Partial<Record<WindowKey, QuotaWindow>> };
+type QuotaProvider = { groups: QuotaGroup[]; checkedAt: number | null; error: string | null };
+export type QuotaSnapshot = { revision: number; loading: boolean; providers: Record<string, QuotaProvider> };
+type QuotaReader = (signal: AbortSignal) => Promise<QuotaGroup[]>;
+export type QuotaMonitor = ReturnType<typeof createQuotaMonitor>;
 
-export function codexQuotaGroups(result) {
-  const buckets = Object.values(result?.rateLimitsByLimitId ?? {}).filter(Boolean);
+type CodexWindow = { windowDurationMins?: number; usedPercent?: number | null; resetsAt?: number | null };
+type CodexLimit = { primary?: CodexWindow | null; secondary?: CodexWindow | null; limitName?: string; normalModelSlug?: string };
+type CodexQuotaResult = { rateLimitsByLimitId?: Record<string, CodexLimit | null>; rateLimits?: CodexLimit | null };
+type AntigravityGroup = {
+  name: string; description?: string;
+  buckets?: { window: string; remaining_fraction?: number | null; reset_time?: string }[];
+};
+type AntigravityQuotaResult = { status?: string; command?: { data?: { groups?: AntigravityGroup[] } } };
+
+const windowKeys = new Map<number, WindowKey>([[300, 'short'], [10_080, 'week']]);
+const agyWindows = new Map<string, WindowKey>([['5h', 'short'], ['weekly', 'week']]);
+const clamp = (percent: number) => Math.max(0, Math.min(100, percent));
+
+export function codexQuotaGroups(result?: CodexQuotaResult | null): QuotaGroup[] {
+  const buckets = Object.values(result?.rateLimitsByLimitId ?? {}).filter((bucket): bucket is CodexLimit => Boolean(bucket));
   if (!buckets.length && result?.rateLimits) buckets.push(result.rateLimits);
   return buckets.map(bucket => {
-    const windows = {};
+    const windows: QuotaGroup['windows'] = {};
     for (const window of [bucket.primary, bucket.secondary]) {
-      const key = windowKeys.get(window?.windowDurationMins);
+      if (!window || window.windowDurationMins === undefined) continue;
+      const key = windowKeys.get(window.windowDurationMins);
       if (!key) continue;
       windows[key] = {
-        remaining: Number.isFinite(window.usedPercent) ? clamp(100 - window.usedPercent) : null,
-        resetAt: Number.isFinite(window.resetsAt) && window.resetsAt > 0 ? window.resetsAt * 1000 : null
+        remaining: typeof window.usedPercent === 'number' && Number.isFinite(window.usedPercent) ? clamp(100 - window.usedPercent) : null,
+        resetAt: typeof window.resetsAt === 'number' && Number.isFinite(window.resetsAt) && window.resetsAt > 0 ? window.resetsAt * 1000 : null
       };
     }
     return { name: bucket.limitName || bucket.normalModelSlug || 'Codex 共享额度', windows };
   }).filter(group => Object.keys(group.windows).length);
 }
 
-export function antigravityQuotaGroups(result) {
+export function antigravityQuotaGroups(result?: AntigravityQuotaResult | null): QuotaGroup[] {
   const groups = result?.command?.data?.groups;
   if (result?.status !== 'SUCCESS' || !Array.isArray(groups)) throw new Error('Antigravity 未返回可读的额度数据。');
   return groups.map(group => {
-    const windows = {};
+    const windows: QuotaGroup['windows'] = {};
     for (const bucket of group.buckets ?? []) {
       const key = agyWindows.get(bucket.window);
       if (!key) continue;
       const resetAt = typeof bucket.reset_time === 'string' ? Date.parse(bucket.reset_time) : NaN;
       windows[key] = {
-        remaining: Number.isFinite(bucket.remaining_fraction) ? clamp(bucket.remaining_fraction * 100) : null,
+        remaining: typeof bucket.remaining_fraction === 'number' && Number.isFinite(bucket.remaining_fraction) ? clamp(bucket.remaining_fraction * 100) : null,
         resetAt: Number.isFinite(resetAt) ? resetAt : null
       };
     }
@@ -43,15 +61,15 @@ export function antigravityQuotaGroups(result) {
   }).filter(group => Object.keys(group.windows).length);
 }
 
-function readCodex(signal) {
-  return new Promise((resolve, reject) => {
+function readCodex(signal: AbortSignal) {
+  return new Promise<QuotaGroup[]>((resolve, reject) => {
     const child = spawn(codexBinary, ['app-server', '--listen', 'stdio://'], { windowsHide: true, env: agentEnvironment() });
     const lines = createInterface({ input: child.stdout });
     let settled = false;
     const abort = () => finish(new Error('读取已取消。'));
     const timeout = setTimeout(() => finish(new Error('Codex 额度查询超时。')), requestTimeout);
 
-    function finish(error, value) {
+    function finish(...[error, value]: [error: Error] | [error: null, value: QuotaGroup[]]) {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
@@ -63,10 +81,10 @@ function readCodex(signal) {
       else resolve(value);
     }
 
-    const send = message => child.stdin.write(`${JSON.stringify(message)}\n`);
+    const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
     child.stdin.on('error', () => finish(new Error('无法连接 Codex 本机服务。')));
     child.stderr.resume();
-    child.on('error', error => finish(new Error(error.code === 'ENOENT' ? '找不到本机 Codex 命令。' : '无法启动 Codex 本机服务。')));
+    child.on('error', error => finish(new Error((error as NodeJS.ErrnoException).code === 'ENOENT' ? '找不到本机 Codex 命令。' : '无法启动 Codex 本机服务。')));
     child.on('close', () => finish(new Error('Codex 本机服务提前退出。')));
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) return abort();
@@ -90,7 +108,7 @@ function readCodex(signal) {
   });
 }
 
-async function readAntigravity(signal) {
+async function readAntigravity(signal: AbortSignal) {
   let output;
   try {
     output = await runCommand(agyBinary, ['usage', '--json'], { signal, timeout: requestTimeout, env: agentEnvironment() });
@@ -102,15 +120,15 @@ async function readAntigravity(signal) {
 
 const liveReaders = { codex: readCodex, antigravity: readAntigravity };
 
-export function createQuotaMonitor({ demo = false, readers = liveReaders } = {}) {
+export function createQuotaMonitor({ demo = false, readers = liveReaders }: { demo?: boolean; readers?: Record<string, QuotaReader> } = {}) {
   const controller = new AbortController();
-  const providers = Object.fromEntries(Object.keys(readers).map(key => [key, { groups: [], checkedAt: null, error: null }]));
+  const providers: QuotaSnapshot['providers'] = Object.fromEntries(Object.keys(readers).map(key => [key, { groups: [], checkedAt: null, error: null }]));
   let revision = Date.now();
-  let lastAttempt = null;
-  let active;
+  let lastAttempt: number | null = null;
+  let active: Promise<void> | undefined;
 
   return {
-    snapshot: () => ({ revision, loading: Boolean(active), providers }),
+    snapshot: (): QuotaSnapshot => ({ revision, loading: Boolean(active), providers }),
     refresh({ force = false } = {}) {
       const now = Date.now();
       if (demo || active || controller.signal.aborted || (!force && lastAttempt !== null && now - lastAttempt < quotaRefreshMs)) return;

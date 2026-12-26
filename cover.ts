@@ -1,15 +1,18 @@
 import { createCanvas } from '@napi-rs/canvas';
+import type { SKRSContext2D } from '@napi-rs/canvas';
+import type { Layout } from './editorial.ts';
 
 const palettes = {
   mint: ['#102f2a', '#1c5246', '#a1e9c0'],
   blue: ['#182744', '#294977', '#a9caff'],
   amber: ['#34251d', '#65412d', '#ffd299']
 };
-export const themes = Object.keys(palettes);
+export type Theme = keyof typeof palettes;
+export const themes = Object.keys(palettes) as Theme[];
 const fonts = '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif';
 const lineBreaks = new Intl.Segmenter('zh-CN', { granularity: 'word' });
 
-function wrap(context, text, width) {
+function wrap(context: SKRSContext2D, text: string, width: number) {
   const lines = [];
   let line = '';
   for (const { segment } of lineBreaks.segment(text)) {
@@ -30,7 +33,7 @@ function wrap(context, text, width) {
   return lines;
 }
 
-export function renderCover({ title, day, layout }) {
+export function renderCover({ title, day, layout }: { title: string; day: string; layout: Layout }) {
   const canvas = createCanvas(1200, 630);
   const context = canvas.getContext('2d');
   const [dark, light, accent] = palettes[layout.theme];

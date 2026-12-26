@@ -1,6 +1,10 @@
-export const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+import type { Candidate, EditorialDay } from './editorial.ts';
+import type { Edition, SourceLink } from './store.ts';
+
+const htmlEntities: Record<string, string> = {
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-})[char]);
+};
+export const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char => htmlEntities[char]);
 
 const icons = {
   home: '<rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/>',
@@ -30,15 +34,23 @@ const icons = {
   wand: '<path d="m15 4 5 5L8.5 20.5 3.5 15.5 15 4Zm-3 3 5 5M6 3v2m0 4v2M3 6h2m4 0h2"/>'
 };
 
-export function icon(name) {
+type IconName = keyof typeof icons;
+
+export function icon(name: IconName) {
   return `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`;
 }
 
 export const states = { queued: '排队中', running: '处理中', failed: '处理失败', unverified: '待核实', review: '待审核', final: '已定稿' };
-export const articlePath = id => `/studio/articles/${id}`;
+export const articlePath = (id: number) => `/studio/articles/${id}`;
 
-export function workspace(title, content, { revision = 0, demo = false, current, poll = false, collecting = false, context = '', headerAction = '', module = '', badges = {} }) {
-  const nav = (path, name, glyph, key, badge) => `<a class="rail-link" href="${path}"${current === key && key ? ' aria-current="page"' : ''}>
+export type WorkspaceBadges = { review?: number | ''; final?: number | '' };
+type WorkspaceOptions = {
+  revision?: number; demo?: boolean; current: string; poll?: boolean; collecting?: boolean;
+  context?: string; headerAction?: string; module?: string; badges?: WorkspaceBadges;
+};
+
+export function workspace(title: string, content: string, { revision = 0, demo = false, current, poll = false, collecting = false, context = '', headerAction = '', module = '', badges = {} }: WorkspaceOptions) {
+  const nav = (path: string, name: string, glyph: IconName, key?: string, badge?: number | '') => `<a class="rail-link" href="${path}"${current === key && key ? ' aria-current="page"' : ''}>
     <span class="rail-icon">${icon(glyph)}</span><span class="rail-label">${name}</span>${badge ? `<span class="rail-badge">${badge}</span>` : ''}</a>`;
   return `<!doctype html><html lang="zh-CN"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -100,27 +112,28 @@ export function workspace(title, content, { revision = 0, demo = false, current,
     </body></html>`;
 }
 
-export function csrf(token) {
+export function csrf(token: string) {
   return `<input type="hidden" name="token" value="${escape(token)}">`;
 }
 
-export function action(path, token, label, { fields = '', style = '', disabled = false } = {}) {
+export function action(path: string, token: string, label: string, { fields = '', style = '', disabled = false } = {}) {
   return `<form action="${path}" method="post">${csrf(token)}${fields}<button class="studio-button ${style}" type="submit"${disabled ? ' disabled' : ''}>${label}</button></form>`;
 }
 
-export function sourceLink({ url, name }) {
+export function sourceLink({ url, name }: SourceLink) {
   const parsed = URL.parse(url);
   return parsed && ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password
     ? `<a href="${escape(parsed.href)}" target="_blank" rel="noopener noreferrer">${escape(name)}</a>`
     : escape(name);
 }
 
-export function candidateRows(candidates, edition, daily, token, { compact = false } = {}) {
+export function candidateRows(candidates: Candidate[], edition: Edition, daily: EditorialDay, token: string, { compact = false } = {}) {
   const articles = new Map(daily.articles.map(article => [article.event_id, article]));
   const events = new Map(edition.items.map(event => [event.id, event]));
   return `<ol class="candidate-list${compact ? ' candidate-compact' : ''}">${candidates.map((candidate, idx) => {
     const article = articles.get(candidate.eventId);
     const event = events.get(candidate.eventId);
+    if (!event) return '';
     const sources = `${event.sourceCount} 家信源`;
     const stateClass = article ? ` state-${article.state}` : '';
     const button = article

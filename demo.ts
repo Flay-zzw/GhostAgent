@@ -1,7 +1,8 @@
-import { HOUR, latestEdition } from './store.mjs';
+import { HOUR, latestEdition } from './store.ts';
+import type { EditorialEngines } from './workflow.ts';
 
 const names = ['北辰研究', '模型观察', '开源周刊', '技术日报'];
-const stories = [
+const stories: [title: string, summary: string, publishers: number[]][] = [
   ['北辰实验室发布开放权重多模态模型 Aurora 2', '新版本支持直接读取图像和文档，并开放模型权重与本地推理示例。', [0, 1, 2, 3]],
   ['开源工具 PaperLens 新增论文图表解析功能', '新版可把图表与正文引用一起导出，便于做文献笔记和交叉对照。', [1, 2, 3]],
   ['轻量代码模型 SwiftCode 公开社区评测结果', '评测涵盖代码补全、错误修复和单元测试生成，研究团队同步开放了数据与复现实验。', [0, 1, 3]],
@@ -11,11 +12,11 @@ const stories = [
   ['开放数据集 CityScenes 增加夜间样本', '新增多城市街景，附带场景标注与数据说明。', [0]]
 ];
 
-export function demoSources(origin) {
+export function demoSources(origin: string) {
   return names.map((name, index) => ({ id: `demo-${index}`, name, official: index === 0, url: `${origin}/demo-feed/${index}` }));
 }
 
-export function demoFeed(index, startedAt) {
+export function demoFeed(index: number, startedAt: number) {
   const { cutoff } = latestEdition(startedAt);
   const records = stories.flatMap(([title, summary, publishers], i) => {
     if (!publishers.includes(index)) return [];
@@ -43,4 +44,4 @@ export const demoEngines = {
   async layout() {
     return { theme: 'mint', category: '产品', highlightSection: 1 };
   }
-};
+} satisfies EditorialEngines;

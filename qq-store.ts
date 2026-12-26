@@ -1,6 +1,22 @@
 import { DatabaseSync } from 'node:sqlite';
+import type { PublishPlan } from './qq-git.ts';
 
-export function openQQStore(filename) {
+export type QQAnchor = { targetId: string; msgId?: string };
+export type SummaryTopic = { title: string; summary: string; source: string };
+type TaskPayloads = {
+  codex: SummaryTopic; antigravity: SummaryTopic; article: { day: string; eventId: number }; git: PublishPlan;
+};
+type TaskKind = keyof TaskPayloads;
+type TaskOutcome = 'done' | 'failed' | 'interrupted';
+type TaskState = 'awaiting' | 'queued' | 'running' | 'expired' | TaskOutcome;
+type TaskRow = { id: number; kind: TaskKind; payload: string; anchor: string; at: number; state: TaskState; result: string | null };
+type ClaimedTask = {
+  [Kind in TaskKind]: Omit<TaskRow, 'kind' | 'payload' | 'anchor'> & { kind: Kind; payload: TaskPayloads[Kind]; anchor: QQAnchor };
+}[TaskKind];
+export type QQStore = ReturnType<typeof openQQStore>;
+export type SummaryAgent = 'codex' | 'antigravity';
+
+export function openQQStore(filename: string) {
   const db = new DatabaseSync(filename);
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS qq_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -29,27 +45,27 @@ export function openQQStore(filename) {
   const delivered = db.prepare('UPDATE qq_inbox SET pending=0 WHERE id=?');
   return {
     close: () => db.close(),
-    get: key => get.get(key)?.value,
-    set: (key, value) => set.run(key, value),
-    bind: owner => bind.run(owner).changes > 0,
-    remember(id, now) {
+    get: (key: string) => (get.get(key) as { value: string } | undefined)?.value,
+    set: (key: string, value: string) => set.run(key, value),
+    bind: (owner: string) => bind.run(owner).changes > 0,
+    remember(id: string, now: number) {
       forget.run(now - 7 * 86_400_000);
       return seen.run(id, now).changes > 0;
     },
-    create(kind, payload, anchor, now, state = 'queued') {
+    create<Kind extends TaskKind>(kind: Kind, payload: TaskPayloads[Kind], anchor: QQAnchor, now: number, state: 'queued' | 'awaiting' = 'queued') {
       expire.run(now - 600_000);
-      if (count.get().n >= 12) return null;
+      if ((count.get() as { n: number }).n >= 12) return null;
       return Number(create.run(kind, JSON.stringify(payload), JSON.stringify(anchor), now, state).lastInsertRowid);
     },
-    task: id => task.get(id),
-    confirm: (id, anchor, now) => confirm.run(JSON.stringify(anchor), id, now - 600_000).changes > 0,
+    task: (id: number) => task.get(id) as TaskRow | undefined,
+    confirm: (id: number, anchor: QQAnchor, now: number) => confirm.run(JSON.stringify(anchor), id, now - 600_000).changes > 0,
     claim() {
-      const row = claim.get();
-      return row && { ...row, payload: JSON.parse(row.payload), anchor: JSON.parse(row.anchor) };
+      const row = claim.get() as TaskRow | undefined;
+      return row && { ...row, payload: JSON.parse(row.payload), anchor: JSON.parse(row.anchor) } as ClaimedTask;
     },
-    finish: (id, state, result) => finish.run(state, result, id),
-    inbox: (id, now, content) => inbox.run(id, now, content).changes > 0,
-    unread: () => unread.get(),
-    delivered: id => delivered.run(id)
+    finish: (id: number, state: TaskOutcome, result: string) => finish.run(state, result, id),
+    inbox: (id: string, now: number, content: string) => inbox.run(id, now, content).changes > 0,
+    unread: () => unread.get() as { id: string; content: string } | undefined,
+    delivered: (id: string) => delivered.run(id)
   };
 }

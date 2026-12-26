@@ -4,7 +4,15 @@ import { decodeHTML } from 'entities';
 const MAX_FEED_BYTES = 4 * 1024 * 1024;
 const TRACKING = /^(utm_.+|fbclid|gclid|igshid|mc_cid|mc_eid|ref_src)$/i;
 
-export function canonicalUrl(value, base) {
+export type FeedSource = { id: string; name: string; url: string; publisher?: string; official?: unknown };
+type FeedArticle = { url: string; title: string; summary: string; publishedAt: number };
+type FeedValidators = { etag: string | null; modified: string | null };
+export type FeedResult = { source: FeedSource } & (
+  { data: FeedValidators & { articles: FeedArticle[] }; error?: undefined } |
+  { error: string; data?: undefined }
+);
+
+export function canonicalUrl(value?: string, base?: string) {
   if (!value?.trim()) return null;
   try {
     const url = new URL(value.trim(), base);
@@ -25,13 +33,13 @@ function plainText(value = '') {
   return decodeHTML(value.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 }
 
-export function parseFeed(xml, feedUrl, now = Date.now()) {
+export function parseFeed(xml: string, feedUrl: string, now = Date.now()) {
   const parser = new SaxesParser();
-  const stack = [];
-  const articles = [];
-  let root;
-  let entry;
-  let field;
+  const stack: { name: string; base: string }[] = [];
+  const articles: FeedArticle[] = [];
+  let root = '';
+  let entry: { depth: number; values: Map<string, string>; links: (string | null)[] } | undefined;
+  let field: { name: string; depth: number; value: string; base: string } | undefined;
   parser.on('opentag', ({ name, attributes }) => {
     const base = attributes['xml:base'] ? new URL(attributes['xml:base'], stack.at(-1)?.base ?? feedUrl).href
       : stack.at(-1)?.base ?? feedUrl;
@@ -48,18 +56,19 @@ export function parseFeed(xml, feedUrl, now = Date.now()) {
       field.value += ' ';
     }
   });
-  const appendText = value => { if (field) field.value += value; };
+  const appendText = (value: string) => { if (field) field.value += value; };
   parser.on('text', appendText);
   parser.on('cdata', appendText);
   parser.on('closetag', () => {
-    if (field?.depth === stack.length) {
+    if (entry && field?.depth === stack.length) {
       if (field.name === 'link') entry.links.push(canonicalUrl(field.value, field.base));
       if (field.value.trim() && !entry.values.has(field.name)) entry.values.set(field.name, field.value);
       field = undefined;
     } else if (entry?.depth === stack.length) {
-      const value = (...names) => names.map(name => entry.values.get(name)).find(Boolean);
+      const { values } = entry;
+      const value = (...names: string[]) => names.map(name => values.get(name)).find(Boolean);
       const title = plainText(value('title')).slice(0, 350);
-      const publishedAt = Date.parse(value('pubDate', 'published', 'dc:date', 'updated'));
+      const publishedAt = Date.parse(value('pubDate', 'published', 'dc:date', 'updated') ?? '');
       const url = entry.links.find(Boolean) ?? canonicalUrl(value('guid')?.match(/^https?:\/\/\S+$/i)?.[0], feedUrl);
       if (url && title && Number.isFinite(publishedAt) && publishedAt <= now + 5 * 60_000) {
         const summary = plainText(value('description', 'summary', 'content:encoded', 'content'));
@@ -76,8 +85,8 @@ export function parseFeed(xml, feedUrl, now = Date.now()) {
   return articles.sort((a, b) => b.publishedAt - a.publishedAt).slice(0, 60);
 }
 
-export async function fetchFeed(source, previous, now) {
-  const headers = { 'user-agent': 'AIPulseRSS/1.0', accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml' };
+export async function fetchFeed(source: FeedSource, previous: FeedValidators | undefined, now: number) {
+  const headers: Record<string, string> = { 'user-agent': 'AIPulseRSS/1.0', accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml' };
   if (previous?.etag) headers['if-none-match'] = previous.etag;
   if (previous?.modified) headers['if-modified-since'] = previous.modified;
   const response = await fetch(source.url, { headers, signal: AbortSignal.timeout(12_000) });
