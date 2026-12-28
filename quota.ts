@@ -120,10 +120,24 @@ async function readAntigravity(signal: AbortSignal) {
 
 const liveReaders = { codex: readCodex, antigravity: readAntigravity };
 
+function sampleProviders(now: number): QuotaSnapshot['providers'] {
+  const window = (remaining: number, hours: number) => ({ remaining, resetAt: now + hours * 3_600_000 });
+  return {
+    codex: { checkedAt: now, error: null, groups: [
+      { name: 'Codex 共享额度', windows: { short: window(72, 2), week: window(46, 55) } }
+    ] },
+    antigravity: { checkedAt: now, error: null, groups: [
+      { name: 'Gemini Models', windows: { short: window(12, 1), week: window(64, 67) } },
+      { name: 'Claude and GPT models', windows: { short: window(4, 3), week: window(38, 98) } }
+    ] }
+  };
+}
+
 export function createQuotaMonitor({ demo = false, readers = liveReaders }: { demo?: boolean; readers?: Record<string, QuotaReader> } = {}) {
   const controller = new AbortController();
-  const providers: QuotaSnapshot['providers'] = Object.fromEntries(Object.keys(readers).map(key => [key, { groups: [], checkedAt: null, error: null }]));
   let revision = Date.now();
+  const providers: QuotaSnapshot['providers'] = demo ? sampleProviders(revision)
+    : Object.fromEntries(Object.keys(readers).map(key => [key, { groups: [], checkedAt: null, error: null }]));
   let lastAttempt: number | null = null;
   let active: Promise<void> | undefined;
 

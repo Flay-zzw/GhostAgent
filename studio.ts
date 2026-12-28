@@ -54,7 +54,7 @@ function studioHome(day: string, edition: Edition | null, daily: EditorialDay | 
     content += `<details class="raw-edition"><summary>查看这期原始日报 (${edition.items.length})</summary>
       <ol>${edition.items.map(event => `<li>${sourceLink({ url: event.url, name: event.title })}</li>`).join('')}</ol></details>`;
   }
-  const title = `<section class="workspace-heading"><div><h1>编辑台</h1><p>查看 AI 筛选候选，一键发起查源写稿、视觉排版与人工终审。</p></div>
+  const title = `<section class="workspace-heading"><div><h1>编辑台</h1><p>从日报中挑选报道，制作并审核图文。</p></div>
     <form action="/studio" method="get" class="edition-picker"><label for="studio-day">${icon('calendar')}日报刊期</label>
     <select id="studio-day" name="day">${choices.map(date => `<option${date === day ? ' selected' : ''}>${date}</option>`).join('')}</select>
     <button class="studio-button secondary" type="submit">切换</button></form></section>`;
@@ -73,10 +73,10 @@ function preview(article: EditorialArticle, draft: VerifiedDraft) {
     ${article.has_cover ? `<div class="story-cover-frame"><img class="story-cover" src="${articlePath(article.id)}/cover.png?v=${article.revision}" alt="${e(draft.title)}的封面" width="1200" height="630"></div>` : ''}
     <div class="story-content">
       ${layout?.category ? `<div class="story-kicker"><span class="tag">${e(layout.category)}</span><time datetime="${article.day}">${article.day}</time></div>` : ''}
-      <p class="story-lead">${e(draft.lead)}</p>
+      <p class="story-lead" data-preview-field="lead">${e(draft.lead)}</p>
       ${draft.sections.map((section, index) =>
       `<section${layout?.highlightSection === index ? ' class="story-card"' : ''}>
-      <h2>${e(section.heading)}</h2>${section.body.split(/\r?\n\s*\r?\n/).map(p => `<p>${e(p)}</p>`).join('')}</section>`).join('')}
+      <h2 data-preview-field="heading-${index}">${e(section.heading)}</h2><div data-preview-field="body-${index}">${section.body.split(/\r?\n\s*\r?\n/).map(p => `<p>${e(p)}</p>`).join('')}</div></section>`).join('')}
     ${evidence(draft.sources)}</div></article>`;
 }
 
@@ -86,7 +86,7 @@ function reviewForm(article: EditorialArticle, draft: VerifiedDraft, token: stri
     : `<input name="${key}" value="${e(value)}" maxlength="${max}" data-char-limit="${max}" required>`}</label>`;
   return `<form class="review-form" action="${articlePath(article.id)}/review" method="post">
     ${csrf(token)}<input type="hidden" name="version" value="${article.revision}">
-    <div class="review-form-head"><h2>编辑与排版</h2><p>修改后可先保存草稿、切换封面配色，或直接定稿入库。</p></div>
+    <div class="review-form-head"><h2>编辑稿件</h2><p>保存后会同步更新封面标题。</p></div>
     ${field('title', '文章标题', draft.title, draftLimits.title)}
     ${field('lead', '核心导语', draft.lead, draftLimits.lead, 3)}
     ${draft.sections.map((section, i) => `<fieldset><legend>第 ${i + 1} 节${article.layout?.highlightSection === i ? ' · 重点信息卡' : ''}</legend>
@@ -104,7 +104,7 @@ function articlePage(article: EditorialArticle, event: NewsEvent, options: Studi
   const archived = article.state === 'final';
   const back = archived ? '/library' : dayPath(article.day);
   const heading = `<section class="workspace-heading article-heading"><div><a class="back-link" href="${back}">${icon('back')}${archived ? '返回文章库' : '返回本期候选'}</a>
-    <h1>${e(title)}</h1><div class="article-meta"><time datetime="${article.day}">${icon('calendar')}${article.day}</time><span class="tag tag-${article.state}">${states[article.state]}</span>${article.layout?.category ? `<span class="tag">${e(article.layout.category)}</span>` : ''}</div></div></section>`;
+    <h1 data-preview-field="title">${e(title)}</h1><div class="article-meta"><time datetime="${article.day}">${icon('calendar')}${article.day}</time><span class="tag tag-${article.state}">${states[article.state]}</span>${article.layout?.category ? `<span class="tag">${e(article.layout.category)}</span>` : ''}</div></div></section>`;
   let content;
   if (article.state === 'review' && article.draft?.verdict === 'verified') {
     content = `<div class="review-grid"><div class="review-preview-col"><h2 class="preview-label">${icon('newspaper')}成稿实时预览</h2>${preview(article, article.draft)}</div><div class="review-editor-col">${reviewForm(article, article.draft, options.token)}</div></div>`;
@@ -123,7 +123,7 @@ function articlePage(article: EditorialArticle, event: NewsEvent, options: Studi
 }
 
 function libraryPage(articles: LibraryArticle[], options: StudioPageOptions) {
-  const heading = `<section class="workspace-heading"><div><h1>文章库</h1><p>回顾与管理所有已通过审核并定稿的图文作品。</p></div>
+  const heading = `<section class="workspace-heading"><div><h1>文章库</h1><p>浏览已定稿的图文和引用来源。</p></div>
     <span class="date-chip">${icon('library')}共 ${articles.length} 篇定稿</span></section>`;
   const list = articles.length ? `<ul class="library-grid">${articles.map(article => `<li><a class="library-card" href="${articlePath(article.id)}">
     <div class="library-cover"><img src="${articlePath(article.id)}/cover.png" alt="" loading="lazy" width="1200" height="630"></div>

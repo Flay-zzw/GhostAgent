@@ -54,41 +54,41 @@ export function workspace(title: string, content: string, { revision = 0, demo =
     <span class="rail-icon">${icon(glyph)}</span><span class="rail-label">${name}</span>${badge ? `<span class="rail-badge">${badge}</span>` : ''}</a>`;
   return `<!doctype html><html lang="zh-CN"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f6f7fb"><title>${escape(title)} · GhostAgent</title>
+    <meta name="theme-color" content="#f1f5f7"><title>${escape(title)} · GhostAgent</title>
     <script src="/theme.js"></script>
     <link rel="stylesheet" href="/style.css">${poll ? '<script src="/status.js" defer></script>' : ''}
     <script src="/ui.js" defer></script>
     ${module ? `<script type="module" src="${module}"></script>` : ''}</head>
-    <body class="workspace" data-collecting="${collecting}" data-workflow="${poll}" data-revision="${revision}">
+    <body class="workspace" data-page="${escape(current)}" data-collecting="${collecting}" data-workflow="${poll}" data-revision="${revision}">
       <a class="skip-link" href="#main">跳到主要内容</a>
       <div class="rail-backdrop" data-rail-close aria-hidden="true"></div>
       <aside class="rail" id="sidebar" aria-label="主侧边栏">
         <div class="rail-head">
           <a class="brand" href="/" aria-label="GhostAgent 工作台">
-            <span class="brand-mark">${icon('spark')}</span>
-            <span class="brand-text"><strong>GhostAgent</strong><small>AI 热点编辑台</small></span>
+            <span class="brand-mark">${icon('radar')}</span>
+            <span class="brand-text"><strong>GhostAgent</strong><small>AI 新闻编辑工作区</small></span>
           </a>
           <button class="icon-button rail-close-btn" type="button" data-rail-close aria-label="关闭导航">${icon('close')}</button>
         </div>
         <nav aria-label="页面导航">
           <div class="rail-group">
-            <span class="rail-group-label">内容工作区</span>
+            <span class="rail-group-label">内容</span>
             ${nav('/', '工作台', 'home', 'home')}
             ${nav('/#hot', '热点与日报', 'flame')}
             ${nav('/studio', '编辑台', 'edit', 'studio', badges.review || '')}
             ${nav('/library', '文章库', 'library', 'library', badges.final || '')}
           </div>
           <div class="rail-group">
-            <span class="rail-group-label">系统与信源</span>
+            <span class="rail-group-label">系统</span>
             ${nav('/usage', '额度监控', 'gauge', 'usage')}
             ${nav('/#sources', 'RSS 信源', 'rss')}
           </div>
         </nav>
         <div class="rail-bottom">
-          <span class="machine-mark">${icon('layers')}</span>
+          <span class="machine-mark">${icon(demo ? 'layers' : 'check')}</span>
           <span class="rail-bottom-copy">
             <strong><i class="live-dot${demo ? ' demo' : ''}" aria-hidden="true"></i>${demo ? '演示工作区' : '本地工作区'}</strong>
-            <small>${demo ? '模拟信源与内存存储' : 'SQLite 本地持久化'}</small>
+            <small>${demo ? '示例数据' : '数据存储在本机'}</small>
           </span>
         </div>
       </aside>
@@ -100,7 +100,7 @@ export function workspace(title: string, content: string, { revision = 0, demo =
             ${demo ? '<span class="mode-pill">演示模式</span>' : ''}
           </div>
           <div class="header-actions">
-            <button class="icon-button theme-toggle" type="button" data-theme-toggle aria-label="切换深浅色主题" title="切换深浅色主题">
+            <button class="icon-button theme-toggle" type="button" data-theme-toggle aria-label="切换深色主题" title="切换深色主题" aria-pressed="false">
               <span class="theme-icon-sun">${icon('sun')}</span>
               <span class="theme-icon-moon">${icon('moon')}</span>
             </button>
@@ -130,19 +130,17 @@ export function sourceLink({ url, name }: SourceLink) {
 export function candidateRows(candidates: Candidate[], edition: Edition, daily: EditorialDay, token: string, { compact = false } = {}) {
   const articles = new Map(daily.articles.map(article => [article.event_id, article]));
   const events = new Map(edition.items.map(event => [event.id, event]));
-  return `<ol class="candidate-list${compact ? ' candidate-compact' : ''}">${candidates.map((candidate, idx) => {
+  return `<ol class="candidate-list${compact ? ' candidate-compact' : ''}">${candidates.map(candidate => {
     const article = articles.get(candidate.eventId);
     const event = events.get(candidate.eventId);
     if (!event) return '';
     const sources = `${event.sourceCount} 家信源`;
-    const stateClass = article ? ` state-${article.state}` : '';
     const button = article
-      ? `<a class="studio-button secondary${stateClass}" href="${articlePath(article.id)}"><span class="status-dot"></span>${states[article.state]}${icon('chevron')}</a>`
+      ? `<a class="studio-button secondary" href="${articlePath(article.id)}">${article.state === 'review' ? '审核稿件' : '查看稿件'}${icon('chevron')}</a>`
       : action(`/studio/days/${edition.day}/pick`, token, `制作图文${icon('arrow')}`, {
         fields: `<input type="hidden" name="event" value="${candidate.eventId}">`, style: 'soft'
       });
     return `<li class="candidate-row">
-      <span class="candidate-mark" aria-hidden="true">${compact ? String(idx + 1).padStart(2, '0') : icon('spark')}</span>
       <div class="candidate-copy">
         <div class="candidate-meta">
           <span class="publisher-pill">${escape(event.name)}</span>
@@ -151,7 +149,7 @@ export function candidateRows(candidates: Candidate[], edition: Edition, daily: 
         </div>
         <h3>${escape(candidate.title)}</h3>
         <p>${escape(candidate.summary)}</p>
-        ${compact ? '' : `<p class="selection-reason">${icon('spark')}<span>${escape(candidate.reason)}</span></p>
+        ${compact ? '' : `<p class="selection-reason"><strong>入选理由</strong><span>${escape(candidate.reason)}</span></p>
           <details class="source-details"><summary>原始报道 (${event.sources.length})</summary><div class="coverage">${event.sources.map(sourceLink).join('')}</div></details>`}
       </div>
       <div class="candidate-action">${button}</div>

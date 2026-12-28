@@ -38,6 +38,8 @@ for (const source of configured) {
 
 const assets = new Map<string, [type: string, body: Buffer]>([
   ['/style.css', ['text/css; charset=utf-8', readFileSync(new URL('./public/style.css', import.meta.url))]],
+  ['/theme.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/theme.js', import.meta.url))]],
+  ['/ui.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/ui.js', import.meta.url))]],
   ['/status.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/status.js', import.meta.url))]],
   ['/usage.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/usage.js', import.meta.url))]]
 ]);
