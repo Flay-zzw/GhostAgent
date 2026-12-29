@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { countdownLabel } from '../public/usage.js';
+import { parseAntigravityModels, validateModelSettings } from '../model-settings.ts';
 import { renderQuotaOverview, renderQuotaPage } from '../quota-page.ts';
 import { antigravityQuotaGroups, codexQuotaGroups, createQuotaMonitor } from '../quota.ts';
 import type { QuotaSnapshot } from '../quota.ts';
@@ -78,11 +79,30 @@ test('首页和监控页复用额度表，低额度按等级提示，失败时�
   assert.match(home, /Codex · 5 小时剩余 <b>15%/);
   assert.match(home, /data-reset-at=/);
   assert.match(home, /重置时间尚未提供/);
-  assert.match(renderQuotaPage(snapshot, { token: 'test-token' }), /<th scope="col">查询状态<\/th>/);
+  const page = renderQuotaPage(snapshot, { token: 'test-token' });
+  assert.match(page, /<th scope="col">查询状态<\/th>/);
+  assert.match(page, /本机账号额度/);
+  assert.match(page, /action="\/usage\/refresh"/);
 
   providers.antigravity.error = '测试查询失败';
   const stale = renderQuotaOverview(snapshot, { now });
   assert.match(stale, /查询失败 · 上次结果/);
   assert.doesNotMatch(stale, /quota-alert-critical/);
   assert.match(stale, /有额度偏低/);
+});
+
+test('模型设置合并 Antigravity 强度变体，并校验账号支持的组合', () => {
+  const options = parseAntigravityModels('Fetching available models...\r\nmodel-a-high\tModel A (High)\r\nmodel-a-low\tModel A (Low)\r\nmodel-b\tModel B\r\n');
+  assert.deepEqual(options, [
+    { id: 'model-a', name: 'Model A', efforts: ['low', 'high'] },
+    { id: 'model-b', name: 'Model B', efforts: [] }
+  ]);
+  const catalog = { antigravity: { options }, codex: { options: [{ id: 'codex-one', name: 'Codex One', efforts: ['medium'] }] } };
+  const current = { antigravity: {}, codex: {} };
+  const form = new URLSearchParams({ 'antigravity-model': 'model-a', 'antigravity-effort': 'low', 'codex-model': 'codex-one', 'codex-effort': 'medium' });
+  assert.deepEqual(validateModelSettings(form, catalog, current), {
+    antigravity: { model: 'model-a', effort: 'low' }, codex: { model: 'codex-one', effort: 'medium' }
+  });
+  form.set('antigravity-model', 'model-b');
+  assert.equal(validateModelSettings(form, catalog, current), null);
 });

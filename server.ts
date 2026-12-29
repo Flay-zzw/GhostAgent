@@ -5,9 +5,9 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalUrl, fetchFeed } from './feed.ts';
 import { HOUR, latestEdition, openStore } from './store.ts';
-import { demoEngines, demoFeed, demoSources } from './demo.ts';
+import { createModelCatalog, validateModelSettings } from './model-settings.ts';
 import { renderPage } from './page.ts';
-import { renderQuotaOverview, renderQuotaPage } from './quota-page.ts';
+import { renderModelSettings, renderQuotaOverview, renderQuotaPage } from './quota-page.ts';
 import { createQuotaMonitor } from './quota.ts';
 import { startOfficialQQ } from './qq-adapter.ts';
 import { handleStudio, readForm } from './studio.ts';
@@ -17,17 +17,15 @@ import type { FeedResult, FeedSource } from './feed.ts';
 import type { Store } from './store.ts';
 import type { SendResponse } from './studio.ts';
 
-const startedAt = Date.now();
-const demo = process.argv.includes('--demo');
 const port = Number(process.env.PORT ?? 3000);
 const intervalMs = Number(process.env.POLL_MINUTES ?? 30) * 60_000;
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须是 0–65535 的整数');
 if (!Number.isFinite(intervalMs) || intervalMs < 1000 || intervalMs > 24 * HOUR) throw new Error('POLL_MINUTES 换算后必须在 1 秒到 24 小时之间');
 const config = process.env.SOURCES_FILE ?? fileURLToPath(new URL('./sources.json', import.meta.url));
-const configured: FeedSource[] = demo ? [] : JSON.parse(readFileSync(config, 'utf8'));
-if (!Array.isArray(configured) || (!demo && configured.length === 0)) throw new Error('sources.json 必须包含至少一个 RSS 信源');
+const sources: FeedSource[] = JSON.parse(readFileSync(config, 'utf8'));
+if (!Array.isArray(sources) || sources.length === 0) throw new Error('sources.json 必须包含至少一个 RSS 信源');
 const seen = new Set();
-for (const source of configured) {
+for (const source of sources) {
   if (!source || typeof source.id !== 'string' || !source.id.trim() || seen.has(source.id) ||
       typeof source.name !== 'string' || !source.name.trim() || typeof source.url !== 'string' || !canonicalUrl(source.url) ||
       (source.publisher !== undefined && (typeof source.publisher !== 'string' || !source.publisher.trim()))) {
@@ -45,14 +43,13 @@ const assets = new Map<string, [type: string, body: Buffer]>([
 ]);
 const heroAsset = new URL('./public/workspace-hero.webp', import.meta.url);
 if (existsSync(heroAsset)) assets.set('/workspace-hero.webp', ['image/webp', readFileSync(heroAsset)]);
-const dbPath = demo ? ':memory:' : resolve(process.env.DB_PATH ?? fileURLToPath(new URL('./data/ai-pulse.sqlite', import.meta.url)));
-if (!demo) mkdirSync(dirname(dbPath), { recursive: true });
+const dbPath = resolve(process.env.DB_PATH ?? fileURLToPath(new URL('./data/ai-pulse.sqlite', import.meta.url)));
+mkdirSync(dirname(dbPath), { recursive: true });
 
 let running = true;
 let closing = false;
 let timer: NodeJS.Timeout | undefined;
 let dailyTimer: NodeJS.Timeout | undefined;
-let sources: FeedSource[];
 let store: Store;
 let workflow: ReturnType<typeof startWorkflow>;
 let qq: ReturnType<typeof startOfficialQQ> | undefined;
@@ -60,7 +57,8 @@ let activeCollection: Promise<void> | undefined;
 let revision = 0;
 let collectedSuccessfully = false;
 const token = randomUUID();
-const quotaMonitor = createQuotaMonitor({ demo });
+const quotaMonitor = createQuotaMonitor();
+const modelCatalog = createModelCatalog();
 const onChange = () => { revision++; };
 
 function publishEdition(now: number) {
@@ -147,7 +145,26 @@ const server = createServer(async (request, response) => {
       return send(request, response, 303, 'text/plain; charset=utf-8', '正在采集');
     }
     if (url.pathname === '/studio' || url.pathname.startsWith('/studio/') || url.pathname === '/library') {
-      return await handleStudio(request, response, url, { store, workflow, send, token, revision, demo, onChange });
+      return await handleStudio(request, response, url, { store, workflow, send, token, revision, onChange });
+    }
+    if (url.pathname === '/usage/models') {
+      if (request.method === 'POST') {
+        const form = await readForm(request);
+        if (!form) return send(request, response, 400, 'text/plain; charset=utf-8', '表单格式无效');
+        if (form.get('token') !== token) return send(request, response, 403, 'text/plain; charset=utf-8', '表单已失效，请刷新页面。');
+        const catalog = await modelCatalog.load();
+        const current = store.modelSettings();
+        const settings = validateModelSettings(form, catalog, current);
+        if (!settings) return send(request, response, 422, 'text/html; charset=utf-8', renderModelSettings(catalog, current, { token, invalid: true }));
+        store.saveModelSettings(settings);
+        response.setHeader('Location', '/usage/models?saved=1');
+        return send(request, response, 303, 'text/plain; charset=utf-8', '已保存模型设置');
+      }
+      if (request.method === 'GET' || request.method === 'HEAD') {
+        const catalog = await modelCatalog.load(url.searchParams.has('refresh'));
+        return send(request, response, 200, 'text/html; charset=utf-8',
+          renderModelSettings(catalog, store.modelSettings(), { token, saved: url.searchParams.has('saved') }));
+      }
     }
     if (request.method === 'POST' && url.pathname === '/usage/refresh') {
       const form = await readForm(request);
@@ -163,17 +180,14 @@ const server = createServer(async (request, response) => {
     }
     const asset = assets.get(url.pathname);
     if (asset) return send(request, response, 200, ...asset);
-    if (demo && /^\/demo-feed\/[0-3]$/.test(url.pathname)) {
-      return send(request, response, 200, 'application/rss+xml; charset=utf-8', demoFeed(Number(url.pathname.at(-1)), startedAt));
-    }
     if (url.pathname === '/status.json') return send(request, response, 200, 'application/json', JSON.stringify({ revision, running }));
     if (url.pathname === '/usage/overview') {
-      return send(request, response, 200, 'text/html; charset=utf-8', renderQuotaOverview(quotaMonitor.snapshot(), { demo }));
+      return send(request, response, 200, 'text/html; charset=utf-8', renderQuotaOverview(quotaMonitor.snapshot()));
     }
     if (url.pathname === '/usage' || url.pathname === '/usage/status.json') {
       if (request.method === 'GET') quotaMonitor.refresh();
       const snapshot = quotaMonitor.snapshot();
-      if (url.pathname === '/usage') return send(request, response, 200, 'text/html; charset=utf-8', renderQuotaPage(snapshot, { token, demo }));
+      if (url.pathname === '/usage') return send(request, response, 200, 'text/html; charset=utf-8', renderQuotaPage(snapshot, { token }));
       const { revision: quotaRevision, loading } = snapshot;
       return send(request, response, 200, 'application/json', JSON.stringify({ revision: quotaRevision, loading }));
     }
@@ -183,7 +197,7 @@ const server = createServer(async (request, response) => {
     const edition = store.edition(url.searchParams.get('edition')) ?? store.edition(editions[0]);
     const today = latestEdition(now).day;
     if (request.method === 'GET') quotaMonitor.refresh();
-    const page = renderPage({ hot: store.hot(now), edition, editions, status: store.status(), running, demo, now, revision,
+    const page = renderPage({ hot: store.hot(now), edition, editions, status: store.status(), running, now, revision,
       todayEdition: store.edition(today), daily: store.editorial.day(today), editorialCounts: store.editorial.counts(), token, quota: quotaMonitor.snapshot() });
     return send(request, response, 200, 'text/html; charset=utf-8', page);
   } catch (error) {
@@ -194,15 +208,12 @@ const server = createServer(async (request, response) => {
 
 server.listen(port, '127.0.0.1', () => {
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  sources = demo ? demoSources(origin) : configured;
   store = openStore(dbPath, sources);
-  workflow = startWorkflow(store, { engines: demo ? demoEngines : undefined, onChange });
+  workflow = startWorkflow(store, { onChange });
   workflow.wake();
-  if (!demo) {
-    try { qq = startOfficialQQ({ store, workflow, quota: quotaMonitor, onChange }); }
-    catch { console.warn('[QQ] 无法启动本机机器人。'); }
-  }
-  console.log(`GhostAgent ${demo ? '· 演示 ' : ''}${origin}`);
+  try { qq = startOfficialQQ({ store, workflow, quota: quotaMonitor, modelCatalog, onChange }); }
+  catch { console.warn('[QQ] 无法启动本机机器人。'); }
+  console.log(`GhostAgent ${origin}`);
   scheduleCollection();
   scheduleDaily();
 });
@@ -213,7 +224,7 @@ function shutdown() {
   clearTimeout(timer);
   clearTimeout(dailyTimer);
   const closed = new Promise<void>(resolve => server.close(() => resolve()));
-  void Promise.allSettled([closed, activeCollection, workflow?.close(), quotaMonitor.close(), qq?.close()]).then(() => store?.close());
+  void Promise.allSettled([closed, activeCollection, workflow?.close(), quotaMonitor.close(), modelCatalog.close(), qq?.close()]).then(() => store?.close());
 }
 
 process.once('SIGINT', shutdown);

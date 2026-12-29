@@ -3,10 +3,13 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { QQBot } from '@tencent-connect/qqbot-nodejs';
 import { latestEdition } from './store.ts';
+import { createCodingTasks } from './qq-coding.ts';
 import { repositoryTasks } from './qq-git.ts';
 import { openQQStore } from './qq-store.ts';
 import { createQQController } from './qq.ts';
 import type { QQTransport } from './qq.ts';
+import type { CodingProject } from './qq-coding.ts';
+import type { createModelCatalog } from './model-settings.ts';
 import type { RepositoryProject } from './qq-git.ts';
 import type { QuotaMonitor } from './quota.ts';
 import type { Store } from './store.ts';
@@ -14,10 +17,10 @@ import type { startWorkflow } from './workflow.ts';
 
 type QQConfig = {
   appId?: unknown; appSecret?: unknown; pairCode?: unknown; ownerOpenId?: unknown;
-  allowProactive?: boolean; projects?: Record<string, RepositoryProject>;
+  allowProactive?: boolean; projects?: Record<string, RepositoryProject>; codingProjects?: Record<string, CodingProject>;
 };
 type OfficialQQOptions = {
-  store: Store; workflow: ReturnType<typeof startWorkflow>; quota: QuotaMonitor;
+  store: Store; workflow: ReturnType<typeof startWorkflow>; quota: QuotaMonitor; modelCatalog: ReturnType<typeof createModelCatalog>;
   onChange: () => void; env?: NodeJS.ProcessEnv; now?: () => number;
 };
 
@@ -36,7 +39,7 @@ function readConfig(env: NodeJS.ProcessEnv) {
   return { ...config, appId, appSecret, pairCode: typeof pairCode === 'string' ? pairCode : undefined };
 }
 
-export function startOfficialQQ({ store, workflow, quota, onChange, env = process.env, now = Date.now }: OfficialQQOptions) {
+export function startOfficialQQ({ store, workflow, quota, modelCatalog, onChange, env = process.env, now = Date.now }: OfficialQQOptions) {
   let config;
   try { config = readConfig(env); } catch { console.warn('[QQ] 无法读取本机机器人配置。'); return null; }
   if (!config) return null;
@@ -62,6 +65,7 @@ export function startOfficialQQ({ store, workflow, quota, onChange, env = proces
   } };
   const controller = createQQController({ state, transport, quota, now, pairCode: config.pairCode,
     allowProactive: config.allowProactive === true, git: repositoryTasks(config.projects ?? {}),
+    coding: createCodingTasks(config.codingProjects ?? {}, modelCatalog),
     content: {
       edition() {
         const day = latestEdition(now()).day;

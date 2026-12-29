@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { runAntigravity, runCodex } from './agents.ts';
 import { CommandError } from './qq-git.ts';
 import type { EditorialArticle } from './editorial.ts';
+import type { CodingTasks } from './qq-coding.ts';
 import type { RepositoryTasks } from './qq-git.ts';
 import type { QQAnchor, QQStore, SummaryAgent, SummaryTopic } from './qq-store.ts';
 import type { QuotaMonitor, QuotaSnapshot } from './quota.ts';
@@ -13,6 +14,7 @@ export type QQTransport = { send(target: QQAnchor, text: string): Promise<void> 
 type QQMessage = { kind: string; senderId?: string; messageId?: string; content?: string; replyTarget?: Pick<QQAnchor, 'targetId'> };
 type QQControllerOptions = {
   state: QQStore; transport: QQTransport; quota: Pick<QuotaMonitor, 'refresh' | 'snapshot'>; git: RepositoryTasks;
+  coding?: CodingTasks;
   content: {
     edition(): QQEdition | null;
     article(id: number): Pick<EditorialArticle, 'id' | 'stage' | 'state' | 'draft'> | null;
@@ -22,12 +24,13 @@ type QQControllerOptions = {
 };
 
 const windows = [['short', '5 小时'], ['week', '一周']] as const;
-const names: Record<string, string> = { codex: 'Codex', antigravity: 'Antigravity', article: '图文制作', git: 'GitHub 提交' };
+const names: Record<string, string> = { codex: 'Codex', antigravity: 'Antigravity', article: '图文制作', git: 'GitHub 提交', coding: '编程任务' };
 const clock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const amount = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
 const clean = (text: unknown) => String(text ?? '').replace(/https?:\/\/\S+/gi, '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim();
 const cap = (text: unknown, max: number) => Array.from(clean(text)).slice(0, max).join('');
-const help = `GhostAgent 可以处理：\n热点 · 显示本期热点，保留序号\n额度 · 5 小时和一周额度\n制作 1 · 查源、写稿并制作图文\nCodex 1 / Antigravity 1 · 用指定工具整理第 1 条\n任务 1 · 查询任务状态和结果\n订阅 / 退订 · 热点与低额提醒\n收件箱 · 领取尚未送达的消息\n提交 项目名 提交说明 · 预览已暂存文件，确认后提交并推送`;
+const codingUsage = '编程 工具 模型[@强度] 项目代号 任务说明';
+const help = `GhostAgent 可以处理：\n热点 · 显示本期热点，保留序号\n额度 · 5 小时和一周额度\n制作 1 · 查源、写稿并制作图文\nCodex 1 / Antigravity 1 · 用指定工具整理第 1 条\n项目 · 查看已授权的编程项目\n模型 Codex / 模型 Antigravity · 查看模型与强度\n${codingUsage}\n任务 1 · 查询任务状态和结果\n订阅 / 退订 · 热点与低额提醒\n收件箱 · 领取尚未送达的消息\n提交 项目名 提交说明 · 预览已暂存文件，确认后提交并推送`;
 const schema = { type: 'object', properties: { text: { type: 'string' } }, required: ['text'], additionalProperties: false };
 
 function messageCommand(content: string | undefined) {
@@ -74,7 +77,7 @@ function userError(error: unknown) {
   return error instanceof CommandError ? error.message : '工具未完成请求。请检查本机工具、仓库或网络的状态。';
 }
 
-export function createQQController({ state, transport, content, quota, git, pairCode, allowProactive = false, summarize = summarizeQQTopic, now = Date.now }: QQControllerOptions) {
+export function createQQController({ state, transport, content, quota, git, coding, pairCode, allowProactive = false, summarize = summarizeQQTopic, now = Date.now }: QQControllerOptions) {
   const abort = new AbortController();
   let worker: Promise<void> | undefined;
   let notifications: Promise<void> | undefined;
@@ -86,8 +89,7 @@ export function createQQController({ state, transport, content, quota, git, pair
     try { await transport.send(anchor, cap(text, 1600)); return true; } catch { return false; }
   }
 
-  async function deliver(key: string, message: string) {
-    if (!state.inbox(key, now(), message)) return;
+  async function proactive(key: string, message: string) {
     const owner = state.get('owner');
     if (!allowProactive || !owner || signal.aborted) return;
     try {
@@ -96,8 +98,16 @@ export function createQQController({ state, transport, content, quota, git, pair
     } catch { /* QQ can deny proactive messages. The inbox keeps a copy. */ }
   }
 
+  async function deliver(key: string, message: string) {
+    if (state.inbox(key, now(), message)) await proactive(key, message);
+  }
+
   async function execute(job: NonNullable<ReturnType<QQStore['claim']>>) {
     if (job.kind === 'git') return git.publish(job.payload, signal);
+    if (job.kind === 'coding') {
+      if (!coding) throw new CommandError('本机未启用编程任务。');
+      return coding.execute(job.payload, signal);
+    }
     if (job.kind !== 'article') return summarize(job.kind, job.payload, signal);
     const articleId = content.pick(job.payload.day, job.payload.eventId);
     if (!articleId) throw new CommandError('这条热点尚未进入 Antigravity 候选清单。可发送「热点」查看当前选题。');
@@ -132,6 +142,7 @@ export function createQQController({ state, transport, content, quota, git, pair
         const key = `task:${job.id}`;
         state.inbox(key, now(), notice);
         if (await reply(job.anchor, notice)) state.delivered(key);
+        else if (job.kind === 'coding') await proactive(key, notice);
       }
     })().finally(() => { worker = undefined; });
     return worker;
@@ -160,6 +171,29 @@ export function createQQController({ state, transport, content, quota, git, pair
       if (/^(?:额度|(?:查询|查一下)额度|额度还剩多少[？?]?)$/.test(text)) {
         await quota.refresh();
         return reply(anchor, quotas(quota.snapshot()));
+      }
+      if (text === '项目') {
+        const aliases = coding?.listProjects() ?? [];
+        return reply(anchor, aliases.length ? `可用编程项目：${aliases.join('、')}` : '尚未配置可用的编程项目。');
+      }
+      const modelList = text.match(/^模型\s+(codex|antigravity|agy)$/i);
+      if (modelList && coding) {
+        const provider = modelList[1].toLowerCase() === 'codex' ? 'codex' : 'antigravity';
+        const models = await coding.listModels(provider);
+        const options = models.map(model => `${model.name} · ${model.id}${model.efforts.length ? ` [${model.efforts.join('/')}]` : ''}`);
+        return reply(anchor, `${names[provider]} 模型\n${options.join('\n')}`);
+      }
+      if (/^编程(?:\s|$)/.test(text)) {
+        const command = text.match(/^编程\s+(codex|antigravity|agy)\s+(默认|[a-z\d][a-z\d._:/-]{0,159}(?:@[a-z]+)?)\s+([\w-]{1,40})\s+([\s\S]+)$/i);
+        if (!command || !command[4].trim()) return reply(anchor, `用法：${codingUsage}`);
+        if (!coding) return reply(anchor, '本机未启用编程任务。');
+        const provider = command[1].toLowerCase() === 'codex' ? 'codex' : 'antigravity';
+        const request = await coding.prepare(command[3], provider, command[2], command[4].trim());
+        const job = state.create('coding', request, anchor, now());
+        if (!job) return reply(anchor, '任务队列已满。');
+        await reply(anchor, `任务 ${job} 已排队 · ${names[provider]} · ${request.alias}\n完成后会回传，也可发「任务 ${job}」查看。`);
+        resume();
+        return;
       }
       if (text === '收件箱') {
         const item = state.unread();

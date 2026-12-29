@@ -1,10 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
+import type { CodingTask } from './qq-coding.ts';
 import type { PublishPlan } from './qq-git.ts';
 
 export type QQAnchor = { targetId: string; msgId?: string };
 export type SummaryTopic = { title: string; summary: string; source: string };
 type TaskPayloads = {
-  codex: SummaryTopic; antigravity: SummaryTopic; article: { day: string; eventId: number }; git: PublishPlan;
+  codex: SummaryTopic; antigravity: SummaryTopic; article: { day: string; eventId: number }; git: PublishPlan; coding: CodingTask;
 };
 type TaskKind = keyof TaskPayloads;
 type TaskOutcome = 'done' | 'failed' | 'interrupted';

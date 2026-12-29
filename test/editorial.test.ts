@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { antigravityTelemetry } from '../agents.ts';
-import { extractSourceText, publicSourceUrl } from '../article-sources.ts';
-import { demoEngines, demoFeed, demoSources } from '../demo.ts';
+import { extractSourceText, publicSourceUrl, sourceNetworkPolicy } from '../article-sources.ts';
 import { parseFeed } from '../feed.ts';
 import { latestEdition, openStore } from '../store.ts';
+import { handleStudio } from '../studio.ts';
 import { createArticleWriter, startWorkflow } from '../workflow.ts';
+import { fixtureEngines, fixtureFeed, fixtureSources } from './editorial-fixtures.ts';
+import type { AddressInfo } from 'node:net';
 import type { AgentTelemetry } from '../agents.ts';
 import type { NewsEvent } from '../store.ts';
 
@@ -27,19 +29,44 @@ function capture(html: string, pattern: RegExp) {
   return match[1];
 }
 
-test('本地演示从日报选题、审核编辑、生成 PNG 到定稿入库', async t => {
-  const server = spawn(process.execPath, ['--experimental-strip-types', '--experimental-sqlite', 'server.ts', '--demo'], {
-    env: { ...process.env, PORT: '0' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
+function editorialFixture(now: number) {
+  const sources = fixtureSources();
+  const store = openStore(':memory:', sources);
+  store.ingest(sources.map((source, index) => ({ source, data: {
+    articles: parseFeed(fixtureFeed(index, now), source.url, now), etag: null, modified: null
+  } })), now);
+  store.publish(now);
+  return store;
+}
+
+test('从日报选题、审核编辑、生成 PNG 到定稿入库', async t => {
+  const now = Date.now();
+  const store = editorialFixture(now);
+  let revision = 0;
+  const onChange = () => { revision++; };
+  const workflow = startWorkflow(store, { engines: fixtureEngines, onChange });
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? '/', 'http://localhost');
+    void handleStudio(request, response, url, {
+      store, workflow, onChange, revision, token: 'fixture-token',
+      send(_request, target, status, type, body) {
+        target.writeHead(status, { 'Content-Type': type });
+        target.end(body);
+      }
+    }).catch(error => {
+      response.writeHead(500);
+      response.end(String(error));
+    });
   });
-  const exited = once(server, 'close');
   t.after(async () => {
-    server.kill();
-    await exited;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await workflow.close();
+    store.close();
   });
-  let logs = '';
-  server.stdout.setEncoding('utf8').on('data', chunk => { logs += chunk; });
-  server.stderr.setEncoding('utf8').on('data', chunk => { logs += chunk; });
-  const origin = await until(() => logs.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  workflow.queueLatest(now);
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const get = (path: string) => fetch(origin + path, { signal: AbortSignal.timeout(2000) });
   const post = (path: string, fields: Record<string, string>) => fetch(origin + path, {
     method: 'POST', redirect: 'manual', body: new URLSearchParams(fields), signal: AbortSignal.timeout(2000)
@@ -63,9 +90,9 @@ test('本地演示从日报选题、审核编辑、生成 PNG 到定稿入库', 
     return html.includes('定稿入库') ? html : null;
   });
   assert.match(draft, /<progress value="3" max="3"/);
-  assert.match(draft, /演示写稿模型/);
-  assert.match(draft, /演示排版模型/);
-  assert.match(draft, /演示封面模型/);
+  assert.match(draft, /测试写稿模型/);
+  assert.match(draft, /测试排版模型/);
+  assert.match(draft, /测试封面模型/);
   assert.match(draft, /2,740/);
   const progress = await (await get(`${path}/progress.json`)).json();
   assert.equal(progress.working, false);
@@ -94,7 +121,6 @@ test('本地演示从日报选题、审核编辑、生成 PNG 到定稿入库', 
   assert.match(archived, /2,740/);
   assert.doesNotMatch(archived, /定稿入库/);
   assert.match(await (await get('/library')).text(), /已审核的 &lt;AI&gt; 标题/);
-  assert.match(await (await get('/')).text(), /AI 日报/);
 
   const lastEvent = [...daily.matchAll(/name="event" value="(\d+)"/g)].at(-1);
   assert.ok(lastEvent);
@@ -123,33 +149,40 @@ test('本地演示从日报选题、审核编辑、生成 PNG 到定稿入库', 
 });
 
 test('排版与封面失败时只重试对应阶段，并保留此前阶段的成果', async () => {
-  const sources = demoSources('http://127.0.0.1:3000');
-  const store = openStore(':memory:', sources);
   const now = Date.now();
+  const store = editorialFixture(now);
   const { day } = latestEdition(now);
-  store.ingest(sources.map((source, index) => ({ source, data: {
-    articles: parseFeed(demoFeed(index, now), source.url, now), etag: null, modified: null
-  } })), now);
-  store.publish(now);
+  const antigravity = { model: 'test-writer', effort: 'low' };
+  const codex = { model: 'test-layout', effort: 'medium' };
+  store.saveModelSettings({ antigravity, codex });
   let writes = 0;
   let layouts = 0;
   let covers = 0;
   let releaseLayout = () => {};
   const continueLayout = new Promise<void>(resolve => { releaseLayout = resolve; });
   const workflow = startWorkflow(store, { onChange: () => {}, engines: {
-    screen: demoEngines.screen,
-    async write(...args) { writes++; return demoEngines.write(...args); },
-    async layout(draft, signal, report) {
+    async screen(items, _signal, selection) {
+      assert.deepEqual(selection, antigravity);
+      return fixtureEngines.screen(items);
+    },
+    async write(event, links, signal, report, selection) {
+      assert.deepEqual(selection, antigravity);
+      writes++;
+      return fixtureEngines.write(event, links, signal, report);
+    },
+    async layout(draft, signal, report, selection) {
+      assert.deepEqual(selection, codex);
       if (++layouts === 1) {
         report({ model: '初次排版模型', usage: { total: 12 }, complete: false });
         await continueLayout;
         throw new Error('模拟 Codex 不可用');
       }
-      return demoEngines.layout(draft, signal, report);
+      return fixtureEngines.layout(draft, signal, report);
     },
-    async cover(draft, layout, signal, report) {
+    async cover(draft, layout, signal, report, selection) {
+      assert.deepEqual(selection, codex);
       if (++covers === 1) throw new Error('模拟 Codex 封面不可用');
-      return demoEngines.cover(draft, layout, signal, report);
+      return fixtureEngines.cover(draft, layout, signal, report);
     }
   } });
   try {
@@ -218,6 +251,20 @@ test('查源提取公开正文并拒绝带订阅标记的网页', () => {
   assert.equal(publicSourceUrl('http://127.0.0.1/report'), null);
   assert.equal(publicSourceUrl('https://news.example.com:444/report'), null);
   assert.equal(publicSourceUrl('https://news.example.com/report#summary')?.href, 'https://news.example.com/report');
+});
+
+test('只在 HTTPS 的代理路由中接受虚拟地址，仍拒绝本机和内网', () => {
+  const interfaces = { FlClash: [{
+    address: '198.18.0.1', netmask: '255.255.255.252', mac: '00:00:00:00:00:00',
+    family: 'IPv4' as const, internal: false, cidr: '198.18.0.1/30'
+  }] };
+  const allowed = sourceNetworkPolicy(true, interfaces);
+  assert.equal(allowed('198.18.0.76'), true);
+  assert.equal(allowed('93.184.216.34'), true);
+  for (const address of ['198.18.0.1', '127.0.0.1', '192.168.1.4', '::1', 'fd00::1']) assert.equal(allowed(address), false);
+  assert.equal(sourceNetworkPolicy(false, interfaces)('198.18.0.76'), false);
+  assert.equal(sourceNetworkPolicy(true, {})('198.18.0.76'), false);
+  assert.equal(sourceNetworkPolicy(true, interfaces, false)('198.18.0.76'), false);
 });
 
 test('原文不可读时自动找替代来源，模型仅使用实际读取的正文', async () => {

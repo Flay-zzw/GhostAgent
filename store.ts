@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { openEditorialStore } from './editorial.ts';
 import type { FeedResult, FeedSource } from './feed.ts';
+import type { ModelSettings } from './model-settings.ts';
 
 export type SourceLink = { name: string; url: string };
 type RankedEvent = SourceLink & { id: number; title: string; summary: string; latest: number; sourceCount: number };
@@ -69,6 +70,9 @@ export function openStore(filename: string, sources: FeedSource[]) {
     CREATE TABLE IF NOT EXISTS editions (
       day TEXT PRIMARY KEY, created_at INTEGER NOT NULL, items TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS model_settings (
+      id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL
+    );
   `);
   const syncSource = db.prepare(`INSERT INTO sources (id, name, feed_url, publisher, official) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name, publisher=excluded.publisher, official=excluded.official,
@@ -111,8 +115,17 @@ export function openStore(filename: string, sources: FeedSource[]) {
   const editionByDay = db.prepare('SELECT day, items FROM editions WHERE day=?');
   const previousEditions = db.prepare('SELECT day FROM editions ORDER BY day DESC LIMIT 14');
   const saveEdition = db.prepare('INSERT OR IGNORE INTO editions VALUES (?, ?, ?)');
+  const readModelSettings = db.prepare('SELECT value FROM model_settings WHERE id=1');
+  const saveModelSettings = db.prepare('INSERT INTO model_settings(id, value) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value');
 
   return {
+    modelSettings(): ModelSettings {
+      const row = readModelSettings.get() as { value: string } | undefined;
+      return row ? JSON.parse(row.value) : { antigravity: {}, codex: {} };
+    },
+    saveModelSettings(settings: ModelSettings) {
+      saveModelSettings.run(JSON.stringify(settings));
+    },
     editorial: openEditorialStore(db),
     sourceState: (id: string) => sourceState.get(id) as SourceStatus | undefined,
     status: () => sources.map(({ id }) => sourceState.get(id) as SourceStatus),

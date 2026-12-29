@@ -2,6 +2,7 @@ import { lookup } from 'node:dns';
 import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { networkInterfaces } from 'node:os';
 import { load } from 'cheerio/slim';
 import ipaddr from 'ipaddr.js';
 import { canonicalUrl, parseFeed } from './feed.ts';
@@ -14,16 +15,37 @@ const maxSourceText = 9_000;
 const redirects = [301, 302, 303, 307, 308];
 export type ReadableSource = SourceLink & { title: string; text: string };
 
-function localNetworkUsesFakeIp() {
+function configuredFakeIp() {
   try {
-    return JSON.parse(readFileSync(new URL('./data/article-sources-network.json', import.meta.url), 'utf8'))?.httpsFakeIp === true;
+    const value = JSON.parse(readFileSync(new URL('./data/article-sources-network.json', import.meta.url), 'utf8'))?.httpsFakeIp;
+    return typeof value === 'boolean' ? value : undefined;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[查源] 无法读取网页网络配置。');
-    return false;
+    return undefined;
   }
 }
 
-const httpsFakeIp = localNetworkUsesFakeIp();
+const httpsFakeIp = configuredFakeIp();
+const tunnelInterface = /clash|mihomo|sing[- ]?box|\b(?:win)?tun\d*\b|\butun\d+\b/i;
+
+function isFakeIp(ip: ipaddr.IPv4 | ipaddr.IPv6) {
+  const [first, second] = ip.toByteArray();
+  return ip.kind() === 'ipv4' && first === 198 && (second === 18 || second === 19);
+}
+
+export function sourceNetworkPolicy(secure: boolean, interfaces = networkInterfaces(), override = httpsFakeIp) {
+  const local = new Set(Object.values(interfaces).flatMap(entries =>
+    (entries ?? []).map(entry => ipaddr.process(entry.address).toString())));
+  const tunneled = secure && (override ?? Object.entries(interfaces).some(([name, entries]) =>
+    tunnelInterface.test(name) && entries?.some(({ address, family, internal }) =>
+      !internal && family === 'IPv4' && isFakeIp(ipaddr.process(address)))));
+  return (address: string) => {
+    const ip = ipaddr.process(address);
+    if (local.has(ip.toString())) return false;
+    if (tunneled && isFakeIp(ip)) return true;
+    return ip.range() === 'unicast' && (ip.kind() === 'ipv4' || (ip.toByteArray()[0] & 0xe0) === 0x20);
+  };
+}
 
 export function publicSourceUrl(value: string, base?: string) {
   const url = URL.parse(value.trim(), base);
@@ -33,18 +55,17 @@ export function publicSourceUrl(value: string, base?: string) {
   return url;
 }
 
-function publicLookup(allowFakeIp: boolean): LookupFunction {
+function publicLookup(secure: boolean): LookupFunction {
   return (host, options, callback) => {
     lookup(host, { all: true, family: options.family, hints: options.hints }, (error, addresses) => {
       if (error) return callback(error, '', 0);
-      const allowed = addresses.filter(({ address }) => {
-        const ip = ipaddr.process(address);
-        const [first, second] = ip.toByteArray();
-        // Local TUN proxies map real hostnames into this benchmarking range. The HTTPS connection still verifies the original hostname.
-        if (allowFakeIp && ip.kind() === 'ipv4' && first === 198 && (second === 18 || second === 19)) return true;
-        return ip.range() === 'unicast' && (ip.kind() === 'ipv4' || (first & 0xe0) === 0x20);
-      });
-      if (!allowed.length) return callback(new Error('来源地址不是公网地址'), '', 0);
+      // A local TUN may supply a synthetic IP. HTTPS still verifies the original hostname.
+      const accepts = sourceNetworkPolicy(secure);
+      const allowed = addresses.filter(({ address }) => accepts(address));
+      if (!allowed.length) {
+        const fakeIp = addresses.some(({ address }) => isFakeIp(ipaddr.process(address)));
+        return callback(new Error(fakeIp ? 'DNS 返回代理虚拟地址，当前连接未能使用 HTTPS 代理路由' : '来源解析到了本机或非公网地址'), '', 0);
+      }
       if (options.all) return callback(null, allowed);
       return callback(null, allowed[0].address, allowed[0].family);
     });
@@ -55,7 +76,7 @@ function requestPage(url: URL, signal: AbortSignal) {
   const secure = url.protocol === 'https:';
   const request = secure ? httpsRequest : httpRequest;
   return new Promise<{ html: string } | { location: string }>((resolve, reject) => {
-    const req = request(url, { signal, agent: false, lookup: publicLookup(secure && httpsFakeIp), rejectUnauthorized: true, headers: {
+    const req = request(url, { signal, agent: false, lookup: publicLookup(secure), rejectUnauthorized: true, headers: {
       'user-agent': 'GhostAgent/1.0', accept: 'text/html, application/xhtml+xml', 'accept-encoding': 'identity'
     } }, res => {
       const status = res.statusCode ?? 0;

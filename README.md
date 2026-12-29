@@ -15,14 +15,6 @@ Node.js 直接运行 TypeScript 源文件。在本地开发时，可运行 `npm 
 
 打开 [http://127.0.0.1:3000](http://127.0.0.1:3000)。服务会立即抓取 `sources.json` 里的 12 个公开信源，之后默认每 30 分钟采集一次。保持进程运行即可自动更新。SQLite 数据库默认在 `data/ai-pulse.sqlite`。启动后网页暂时空白时可查看底部的信源状态。
 
-安装好依赖后，可用本地示例走一遍完整流程。请先停止占用 3000 端口的进程，或用 `PORT` 指定另一个端口。
-
-```sh
-npm run demo
-```
-
-演示模式通过本机 HTTP 读取 4 个模拟 RSS，用固定的示例结果代替两款工具的调用，图文生成和审核走正式流程。数据存放在内存里，示例报道为虚构内容。
-
 ## 编辑台
 
 1. 安装 [Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli) 和 [Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode)。Antigravity CLI 可以复用已登录的桌面版账号。各自在终端运行 `agy login --status` 和 `codex login status` 可查看登录状态。
@@ -37,6 +29,10 @@ npm run demo
 
 工作台首页的「额度概览」和左侧「额度监控」共用一张额度表。表格显示 Codex 和 Antigravity 的 5 小时与一周剩余额度、北京时间重置时刻和倒计时，Antigravity 按模型组展示。剩余额度不超过 15% 时显示琥珀色提醒，不超过 5% 时显示红色提醒。任一页面打开时每分钟同步，监控页也可以手动刷新。刷新只查询本机工具的额度接口，不发起模型任务。服务未返回重置时刻时，页面显示「尚未提供」。
 
+从「额度监控」进入「模型设置」，可分别选择 Antigravity 和 Codex 的模型与推理强度。选项来自本机工具。设置保存在 SQLite，在下一阶段开始或手动重试时生效。若未指定模型或强度，沿用对应工具或模型的默认设置。
+
+查源时，GhostAgent 会识别本机 Clash 等 TUN 代理为 HTTPS 域名返回的虚拟地址，并校验原站的 TLS 证书。每次跳转都会重新检查目的地址。
+
 ## QQ 机器人
 
 在 [QQ 开放平台](https://q.qq.com/) 创建官方机器人并启用单聊。GhostAgent 通过腾讯官方 SDK 连接 WebSocket，继续使用本机的 Codex、Antigravity、日报和额度监控。创建未纳入 Git 的 `data/qq-config.json`，填入机器人凭证和一次性随机绑定码。
@@ -47,7 +43,13 @@ npm run demo
   "appSecret": "这里填写 AppSecret",
   "pairCode": "这里填写至少20位随机字母和数字",
   "allowProactive": false,
-  "projects": {}
+  "projects": {},
+  "codingProjects": {
+    "shop": {
+      "path": "D:/work/shop",
+      "files": ["src/cart.ts", "test/cart.test.ts"]
+    }
+  }
 }
 ```
 
@@ -58,11 +60,17 @@ npm run demo
 | `热点` / `额度` | 查本期热点或两款工具余量及重置时间 |
 | `Codex 1` / `Antigravity 1` | 用指定工具整理第 1 条热点，完成后回传 |
 | `制作 1` | 把已入选的热点送入查源、写稿和排版流程，完成后返回站内稿件号 |
+| `项目` / `模型 Codex` / `模型 Antigravity` | 查看已授权的编程项目，以及账号可选的模型 ID 与推理档位 |
+| `编程 Codex gpt-6.2-sol@medium shop 修复购物车数量计算并补充测试用例` | 调用指定模型，更新授权源码，私聊回传修改摘要 |
 | `任务 1` / `收件箱` | 查询任务状态或领取一条尚未送达的消息 |
 | `订阅` / `退订` | 开启或关闭日报与低额通知 |
 | `提交 代号 更新说明` | 预览授权仓库的已暂存文件，收到任务号后可发送 `确认 任务号` |
 
 订阅通知首先进入收件箱。QQ 开放平台授予主动消息权限后，可设 `allowProactive` 为 `true` 尝试主动发送。平台拒绝发送或任务原消息已过期时，保留收件箱记录供主人查收。
+
+编程命令格式为 `编程 工具 模型[@强度] 项目代号 任务说明`。工具可填 `Codex`、`Antigravity` 或 `agy`，模型填「模型」命令返回的 ID 或 `默认`。任务先收到编号，完成后回传到同一个 QQ 私聊。原消息无法回复时，会按 `allowProactive` 尝试主动发送，结果也可以用「任务 编号」或「收件箱」查收。
+
+在 `codingProjects` 给每个项目设置本机 Git 仓库根目录和授权文件列表。两款 CLI 根据这些 UTF-8 源码生成文本修改，GhostAgent 校验授权路径和原文后在工作区应用修改。已列出的新文件可在现有目录中创建。请在本机运行测试，需要提交并推送时可使用「提交」命令。不要把凭证或私人配置加入授权列表。
 
 GitHub 仓库须在本机 `projects` 中配置。每项包括绝对仓库根路径 `path`、GitHub 的 `origin` 推送地址 `remote`、允许的 `branch` 和明确授权的相对文件路径数组 `files`。只有已在本机暂存的授权文件会进入预览。确认十分钟内有效。分支、远端或暂存内容变化后需重新预览。推送使用当前 Git 的凭证和非强制推送。
 

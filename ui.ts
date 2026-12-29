@@ -46,11 +46,11 @@ export const articlePath = (id: number) => `/studio/articles/${id}`;
 
 export type WorkspaceBadges = { review?: number | ''; final?: number | '' };
 type WorkspaceOptions = {
-  revision?: number; demo?: boolean; current: string; poll?: boolean; collecting?: boolean;
+  revision?: number; current: string; poll?: boolean; collecting?: boolean;
   context?: string; headerAction?: string; module?: string; badges?: WorkspaceBadges;
 };
 
-export function workspace(title: string, content: string, { revision = 0, demo = false, current, poll = false, collecting = false, context = '', headerAction = '', module = '', badges = {} }: WorkspaceOptions) {
+export function workspace(title: string, content: string, { revision = 0, current, poll = false, collecting = false, context = '', headerAction = '', module = '', badges = {} }: WorkspaceOptions) {
   const nav = (path: string, name: string, glyph: IconName, key?: string, badge?: number | '') => `<a class="rail-link" href="${path}"${current === key && key ? ' aria-current="page"' : ''}>
     <span class="rail-icon">${icon(glyph)}</span><span class="rail-label">${name}</span>${badge ? `<span class="rail-badge">${badge}</span>` : ''}</a>`;
   return `<!doctype html><html lang="zh-CN"><head>
@@ -86,10 +86,10 @@ export function workspace(title: string, content: string, { revision = 0, demo =
           </div>
         </nav>
         <div class="rail-bottom">
-          <span class="machine-mark">${icon(demo ? 'layers' : 'check')}</span>
+          <span class="machine-mark">${icon('check')}</span>
           <span class="rail-bottom-copy">
-            <strong><i class="live-dot${demo ? ' demo' : ''}" aria-hidden="true"></i>${demo ? '演示工作区' : '本地工作区'}</strong>
-            <small>${demo ? '示例数据' : '数据存储在本机'}</small>
+            <strong><i class="live-dot" aria-hidden="true"></i>本地工作区</strong>
+            <small>数据存储在本机</small>
           </span>
         </div>
       </aside>
@@ -98,7 +98,6 @@ export function workspace(title: string, content: string, { revision = 0, demo =
           <div class="bar-left">
             <button class="icon-button rail-toggle-btn" type="button" data-rail-toggle aria-controls="sidebar" aria-expanded="false" aria-label="打开导航">${icon('menu')}</button>
             <span class="breadcrumb"><span>GhostAgent</span>${icon('chevron')}<strong>${escape(context || title)}</strong></span>
-            ${demo ? '<span class="mode-pill">演示模式</span>' : ''}
           </div>
           <div class="header-actions">
             <button class="icon-button theme-toggle" type="button" data-theme-toggle aria-label="切换深色主题" title="切换深色主题" aria-pressed="false">

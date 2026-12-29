@@ -13,7 +13,7 @@ export const agentTimeout = 4 * 60_000;
 
 type AgentOptions = { signal?: AbortSignal; timeout?: number };
 export type AgentUsage = { input?: number; output?: number; cached?: number; cacheWrite?: number; reasoning?: number; total?: number };
-export type AgentCall = { model?: string; usage?: AgentUsage; complete?: boolean; skipped?: boolean };
+export type AgentCall = { model?: string; effort?: string; usage?: AgentUsage; complete?: boolean; skipped?: boolean };
 export type SourceOperation = AgentCall & {
   kind: 'read-original' | 'discover' | 'discover-news' | 'read-alternatives' | 'draft' | 'redraft';
   startedAt: number; endedAt?: number; failed?: boolean;
@@ -21,7 +21,8 @@ export type SourceOperation = AgentCall & {
 export type AgentTelemetry = AgentCall & { operations?: SourceOperation[] };
 export type ReportTelemetry = (telemetry: AgentTelemetry) => void;
 type CommandOptions = AgentOptions & { cwd?: string; input?: string; env?: NodeJS.ProcessEnv; onLine?: (line: string) => void };
-type EditorOptions = AgentOptions & { textOnly?: boolean; onTelemetry?: ReportTelemetry };
+export type ModelSelection = { model?: string; effort?: string };
+type EditorOptions = AgentOptions & ModelSelection & { textOnly?: boolean; onTelemetry?: ReportTelemetry };
 
 export function runCommand(command: string, args: string[], { cwd, input = '', signal, timeout = agentTimeout, env = process.env, onLine }: CommandOptions = {}) {
   return new Promise<string>((resolve, reject) => {
@@ -95,6 +96,52 @@ export const agyBinary = process.env.AGY_BIN || [projectAgy, defaultAgy].find(pa
 export const codexBinary = process.env.CODEX_BIN || 'codex';
 export const agentEnvironment = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^QQ_/i.test(key)));
 
+export function queryCodex<T>(method: string, params: object | undefined, signal: AbortSignal) {
+  return new Promise<T>((resolve, reject) => {
+    const child = spawn(codexBinary, ['app-server', '--listen', 'stdio://'], { windowsHide: true, env: agentEnvironment() });
+    const lines = createInterface({ input: child.stdout });
+    let settled = false;
+    const abort = () => finish(new Error('读取已取消。'));
+    const timeout = setTimeout(() => finish(new Error('Codex 查询超时。')), 20_000);
+
+    function finish(...[error, value]: [error: Error] | [error: null, value: T]) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', abort);
+      lines.close();
+      child.stdin.end();
+      child.kill();
+      if (error) reject(error);
+      else resolve(value);
+    }
+
+    const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
+    child.stdin.on('error', () => finish(new Error('无法连接 Codex 本机服务。')));
+    child.stderr.resume();
+    child.on('error', error => finish(new Error((error as NodeJS.ErrnoException).code === 'ENOENT' ? '找不到本机 Codex 命令。' : '无法启动 Codex 本机服务。')));
+    child.on('close', () => finish(new Error('Codex 本机服务提前退出。')));
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) return abort();
+    lines.on('line', line => {
+      try {
+        const message = JSON.parse(line);
+        if (message.id === 1) {
+          if (message.error) return finish(new Error('Codex 本机服务初始化失败。'));
+          send({ method: 'initialized' });
+          send({ id: 2, method, params });
+        } else if (message.id === 2) {
+          if (message.error) return finish(new Error('Codex 查询失败，请检查本机 ChatGPT 登录或网络。'));
+          finish(null, message.result as T);
+        }
+      } catch {
+        finish(new Error('Codex 返回了无法读取的数据。'));
+      }
+    });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'ghostagent', version: '1.0.0' } } });
+  });
+}
+
 function parseAgentLine(line: string) {
   try { return JSON.parse(line); } catch { return null; }
 }
@@ -141,23 +188,26 @@ export function antigravityTelemetry(onTelemetry: ReportTelemetry) {
   };
 }
 
-export function runAntigravity<T = unknown>(prompt: string, schema: object, { signal, timeout, onTelemetry }: EditorOptions = {}): Promise<T> {
+export function runAntigravity<T = unknown>(prompt: string, schema: object, { signal, timeout, onTelemetry, model, effort, textOnly = false }: EditorOptions = {}): Promise<T> {
   return inAgentDirectory(schema, async (cwd, schemaPath) => {
     const settings = join(cwd, 'settings.json');
     await writeFile(settings, JSON.stringify({
-      toolPermission: 'request-review',
+      toolPermission: textOnly ? 'strict' : 'request-review',
+      ...(textOnly ? { agentMode: '', allowNonWorkspaceAccess: false, historySize: 0 } : {}),
       permissions: {
+        ...(textOnly ? { allow: [], ask: [] } : {}),
         deny: ['read_file(*)', 'write_file(*)', 'command(*)', 'unsandboxed(*)', 'mcp(*)',
           'execute_url(*)', 'download_url(*)', 'read_url(*)']
       }
     }));
     const env = agentEnvironment();
     // The stream includes the selected model only when --model is passed. Resolve the current choice without running a turn.
-    const selection = onTelemetry && await runCommand(agyBinary, ['--print', '/model', '--output-format', 'json'], {
+    const selection = !model && onTelemetry && await runCommand(agyBinary, ['--print', '/model', '--output-format', 'json'], {
       cwd, signal, timeout: 8000, env
     }).then(parseAgentLine).catch(() => null);
-    const model = modelName(selection?.command?.data?.id);
-    const output = await runCommand(agyBinary, ['--settings', settings, '--disable-slash-commands', ...(model ? ['--model', model] : []),
+    const selected = model || modelName(selection?.command?.data?.id);
+    const output = await runCommand(agyBinary, ['--settings', settings, '--disable-slash-commands', ...(selected ? ['--model', selected] : []),
+      ...(effort ? ['--effort', effort] : []),
       '--input-format', 'stream-json', '--output-format', 'stream-json', '--json-schema', schemaPath], {
       cwd, signal, timeout, env, onLine: onTelemetry && antigravityTelemetry(onTelemetry),
       input: `${JSON.stringify({ event: 'user', message: { content: prompt } })}\n`
@@ -185,7 +235,7 @@ function codexUsage(total: Record<string, unknown>): AgentUsage {
     cacheWrite: tokenCount(total.cacheWriteInputTokens), reasoning: tokenCount(total.reasoningOutputTokens), total: tokenCount(total.totalTokens) };
 }
 
-export function runCodexTask<T>(prompt: string, schema: object, { signal, timeout = agentTimeout, onTelemetry }: EditorOptions = {}): Promise<T> {
+export function runCodexTask<T>(prompt: string, schema: object, { signal, timeout = agentTimeout, onTelemetry, model: selectedModel, effort }: EditorOptions = {}): Promise<T> {
   return inAgentDirectory(schema, cwd => new Promise<T>((resolve, reject) => {
     const disabled = ['shell_tool', 'unified_exec', 'browser_use', 'in_app_browser', 'apps', 'plugins', 'hooks', 'multi_agent', 'multi_agent_v2'];
     const args = ['app-server', '--listen', 'stdio://', '-c', 'web_search="disabled"', '-c', 'mcp_servers={}',
@@ -218,7 +268,7 @@ export function runCodexTask<T>(prompt: string, schema: object, { signal, timeou
     }
 
     const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
-    const report = (complete = false) => onTelemetry?.({ model, usage, complete });
+    const report = (complete = false) => onTelemetry?.({ model, effort, usage, complete });
     child.stderr.resume();
     child.stdin.on('error', () => finish(new Error('无法连接 Codex 本机服务。')));
     child.on('error', error => finish(new Error((error as NodeJS.ErrnoException).code === 'ENOENT' ? '找不到本机 Codex 命令。' : '无法启动 Codex 本机服务。')));
@@ -234,13 +284,13 @@ export function runCodexTask<T>(prompt: string, schema: object, { signal, timeou
       if (error && [1, 2, 3].includes(id)) return finish(new Error(error.message || 'Codex 请求失败。'));
       if (id === 1) {
         send({ method: 'initialized' });
-        send({ id: 2, method: 'thread/start', params: { cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true } });
+        send({ id: 2, method: 'thread/start', params: { cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true, model: selectedModel } });
       } else if (id === 2) {
         threadId = result?.thread?.id;
         if (!threadId) return finish(new Error('Codex 未返回编辑会话。'));
         model = modelName(result.model);
         report();
-        send({ id: 3, method: 'turn/start', params: { threadId, input: [{ type: 'text', text: prompt }], outputSchema: schema } });
+        send({ id: 3, method: 'turn/start', params: { threadId, effort, input: [{ type: 'text', text: prompt }], outputSchema: schema } });
       } else if (id !== undefined && method) {
         send({ id, error: { code: -32601, message: '此任务不接受服务端发起的请求。' } });
       } else if (threadId && params?.threadId === threadId) {

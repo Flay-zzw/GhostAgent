@@ -7,7 +7,7 @@ import type { Edition, NewsEvent, SourceStatus } from './store.ts';
 
 type HomePage = {
   hot: NewsEvent[]; edition: Edition | null; editions: string[]; status: SourceStatus[];
-  running: boolean; demo: boolean; now: number; revision: number; todayEdition: Edition | null;
+  running: boolean; now: number; revision: number; todayEdition: Edition | null;
   daily: EditorialDay | null; editorialCounts: EditorialCounts; token: string; quota: QuotaSnapshot;
 };
 
@@ -107,7 +107,7 @@ function productionPanel(collection: string, running: boolean, daily: EditorialD
   </li>`).join('')}</ol></section>`;
 }
 
-export function renderPage({ hot, edition, editions, status, running, demo, now, revision, todayEdition, daily, editorialCounts, token, quota }: HomePage) {
+export function renderPage({ hot, edition, editions, status, running, now, revision, todayEdition, daily, editorialCounts, token, quota }: HomePage) {
   const checked = status.map(source => source.checked_at ?? 0);
   const last = Math.max(0, ...checked);
   const healthy = status.filter(source => source.checked_at && !source.error).length;
@@ -140,7 +140,7 @@ export function renderPage({ hot, edition, editions, status, running, demo, now,
       </section>
       <div class="dashboard-stack">${editorialPanel(todayEdition, daily, token)}${productionPanel(collection, running, daily, editorialCounts)}</div>
     </div>
-    ${renderQuotaOverview(quota, { demo, now })}
+    ${renderQuotaOverview(quota, { now })}
     <section class="panel sources" id="sources" aria-labelledby="sources-title">
       <div class="section-head">
         <div><h2 id="sources-title">采集信源状态</h2><p>${healthy} / ${status.length} 个信源最近采集成功${failures.length ? ` · ${failures.length} 个异常，下轮自动重试` : ' · 全部运行正常'}</p></div>
@@ -162,8 +162,7 @@ export function renderPage({ hot, edition, editions, status, running, demo, now,
   const busy = running || daily?.state === 'queued' || daily?.state === 'running' || !!(editorialCounts.running || editorialCounts.queued);
   const headerAction = action('/collect', token, `${icon('refresh')}${running ? '正在采集' : '立即采集'}`, { style: 'secondary', disabled: running });
   return workspace('工作台', content, {
-    demo, revision, current: 'home', poll: true, collecting: busy, headerAction,
-    module: demo ? '' : '/usage.js',
+    revision, current: 'home', poll: true, collecting: busy, headerAction, module: '/usage.js',
     badges: { review: editorialCounts.review || '', final: editorialCounts.final || '' }
   });
 }

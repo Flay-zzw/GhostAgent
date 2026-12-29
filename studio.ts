@@ -15,13 +15,13 @@ const dayPath = (day: string) => `/studio?day=${day}`;
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
 const filters = { all: '全部', available: '待制作', working: '制作中', review: '待审核', attention: '需处理', final: '已定稿' };
 type StudioFilter = keyof typeof filters;
-type StudioPageOptions = { revision: number; demo: boolean; badges?: WorkspaceBadges };
+type StudioPageOptions = { revision: number; badges?: WorkspaceBadges };
 type StudioOptions = StudioPageOptions & { token: string };
 export type SendResponse = (request: IncomingMessage, response: ServerResponse, status: number, type: string, body: string | Uint8Array) => void;
 type StudioContext = StudioOptions & { store: Store; workflow: ReturnType<typeof startWorkflow>; send: SendResponse; onChange: () => void };
 
-function page(title: string, content: string, { revision, pending = false, demo, current = 'studio', badges = {} }: StudioPageOptions & { pending?: boolean; current?: string }) {
-  return workspace(title, content, { revision, demo, current, poll: pending, collecting: pending, context: current === 'library' ? '文章库' : '编辑台', badges });
+function page(title: string, content: string, { revision, pending = false, current = 'studio', badges = {} }: StudioPageOptions & { pending?: boolean; current?: string }) {
+  return workspace(title, content, { revision, current, poll: pending, collecting: pending, context: current === 'library' ? '文章库' : '编辑台', badges });
 }
 
 function studioHome(day: string, edition: Edition | null, daily: EditorialDay | null, dates: string[], filter: StudioFilter, options: StudioOptions & { today: string }) {

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
+import { runCommand } from '../agents.ts';
 import { createQQController } from '../qq.ts';
+import { createCodingTasks } from '../qq-coding.ts';
 import { repositoryTasks } from '../qq-git.ts';
 import { openQQStore } from '../qq-store.ts';
 import type { QQAnchor, QQStore } from '../qq-store.ts';
@@ -111,4 +115,81 @@ test('GitHub 任务须由主人确认，提交内容变化后停止', async () =
     assert.match(await afterTask(state, 2), /已将 project 的提交 head-b 推送/);
     assert.ok(calls.includes(`push ${remote} head-b:refs/heads/main`));
   } finally { await controller.close(); state.close(); }
+});
+
+test('QQ 编程任务按模型和强度编辑授权文件，并在私聊回复失效时回传或入箱', async () => {
+  const root = await mkdtemp(join(process.cwd(), '.qq-coding-'));
+  const state = openQQStore(':memory:');
+  state.bind('owner');
+  const messages: SentMessage[] = [];
+  let calls = 0;
+  let activeDelivery = true;
+  const coding = createCodingTasks({ shop: { path: root, files: ['src/cart.ts', 'src/说明 file.ts'] } }, {
+    async load() {
+      return { codex: { options: [{ id: 'test-codex', name: 'Test Codex', efforts: ['medium'] }] },
+        antigravity: { options: [{ id: 'test-agy', name: 'Test Antigravity', efforts: ['low'] }] } };
+    }
+  }, {
+    async codex(prompt, _schema, selection = {}) {
+      calls++;
+      assert.match(prompt, /修复数量/);
+      assert.deepEqual([selection.model, selection.effort, selection.textOnly], ['test-codex', 'medium', true]);
+      return { summary: '已修复数量。', edits: [
+        { path: 'src/cart.ts', find: 'export const count = 1;\n', replace: 'export const count = 2;\n' },
+        { path: 'src/说明 file.ts', find: '', replace: 'export const note = "购物车";\n' }
+      ] };
+    },
+    async antigravity(_prompt, _schema, selection = {}) {
+      calls++;
+      assert.deepEqual([selection.model, selection.effort], ['test-agy', 'low']);
+      return { summary: '越权修改应被拒绝。', edits: [
+        { path: 'src/cart.ts', find: '= 2', replace: '= 3' },
+        { path: 'src/private.ts', find: '', replace: 'changed' }
+      ] };
+    }
+  });
+  const controller = createQQController({ state, coding, allowProactive: true, git: repositoryTasks({}),
+    transport: { async send(target, text) {
+      if (/^任务 \d+ · 编程任务/.test(text) && (target.msgId || !activeDelivery)) throw new Error('无法送达');
+      messages.push({ target, text });
+    } },
+    content: { edition: () => null, article: () => null, pick: () => null },
+    quota: { refresh: () => undefined, snapshot: () => ({ revision: 0, loading: false, providers: {} }) }
+  });
+  try {
+    await runCommand('git', ['init', '-q', root]);
+    await mkdir(join(root, 'src'));
+    await writeFile(join(root, 'src/cart.ts'), 'export const count = 1;\r\nexport const unit = "件";');
+    await writeFile(join(root, 'src/private.ts'), 'original');
+    await controller.receive(sender('projects', '项目'));
+    assert.match(messages.at(-1)?.text ?? '', /shop/);
+    await controller.receive(sender('models', '模型 Codex'));
+    assert.match(messages.at(-1)?.text ?? '', /test-codex \[medium\]/);
+    await controller.receive(sender('stranger', '编程 Codex test-codex shop 修复数量', 'stranger'));
+    await controller.receive(sender('denied', '编程 Codex test-codex@high shop 修复数量'));
+    assert.match(messages.at(-1)?.text ?? '', /模型或强度不可用/);
+    assert.equal(state.task(1), undefined);
+    await controller.receive(sender('edit', '编程 Codex test-codex@medium shop 修复数量'));
+    await controller.receive(sender('edit', '编程 Codex test-codex@medium shop 修复数量'));
+    const first = await afterTask(state, 1);
+    assert.match(first, /Codex · test-codex \/ medium/);
+    assert.match(first, /已修改 2 个文件/);
+    assert.equal(await readFile(join(root, 'src/cart.ts'), 'utf8'), 'export const count = 2;\r\nexport const unit = "件";');
+    assert.equal(await readFile(join(root, 'src/说明 file.ts'), 'utf8'), 'export const note = "购物车";\n');
+    assert.ok(messages.some(message => !message.target.msgId && message.target.targetId === 'owner' && /已修复数量/.test(message.text)));
+    assert.equal(state.task(2), undefined);
+
+    activeDelivery = false;
+    await controller.receive(sender('invalid-edit', '编程 agy test-agy-low shop 检查其他文件'));
+    assert.match(await afterTask(state, 2), /未经授权/);
+    assert.equal(state.task(2)?.state, 'failed');
+    assert.match(state.unread()?.content ?? '', /任务 2/);
+    assert.equal(await readFile(join(root, 'src/cart.ts'), 'utf8'), 'export const count = 2;\r\nexport const unit = "件";');
+    assert.equal(await readFile(join(root, 'src/private.ts'), 'utf8'), 'original');
+    assert.equal(calls, 2);
+  } finally {
+    await controller.close();
+    state.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });

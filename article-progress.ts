@@ -1,4 +1,5 @@
 import { articleStages, completedArticleSteps, isWorking } from './editorial.ts';
+import { effortNames } from './model-settings.ts';
 import { articlePath, escape as e, icon } from './ui.ts';
 import type { ArticleAttempt, ArticleStage, EditorialArticle } from './editorial.ts';
 import type { SourceOperation } from './agents.ts';
@@ -50,6 +51,7 @@ function metrics(stage: ArticleStage, attempt?: ArticleAttempt, unrecorded = fal
     ['缓存写入', usage?.cacheWrite], ['推理', usage?.reasoning]
   ] as const;
   return `<dl class="attempt-metrics"><div><dt>模型</dt><dd>${e(model)}</dd></div>
+    ${telemetry?.effort ? `<div><dt>推理强度</dt><dd>${e(effortNames[telemetry.effort] ?? telemetry.effort)}</dd></div>` : ''}
     <div><dt>总 Token</dt><dd>${total}</dd></div>
     <div><dt>耗时</dt><dd${active ? ` data-started-at="${started_at}"` : ''}>${elapsed}</dd></div></dl>
     ${usage ? `<dl class="token-breakdown">${details.map(([label, value]) => value === undefined ? ''

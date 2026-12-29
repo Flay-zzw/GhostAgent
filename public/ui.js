@@ -97,3 +97,32 @@ for (const field of document.querySelectorAll('[data-char-limit]')) {
     }
   });
 }
+
+for (const fields of document.querySelectorAll('[data-model-fields]')) {
+  const model = fields.querySelector('[data-model-select]');
+  const choices = [...fields.querySelectorAll('.model-effort-choice input')];
+  model.addEventListener('change', () => {
+    const allowed = (model.selectedOptions[0]?.dataset.efforts ?? '').split(' ').filter(Boolean);
+    for (const choice of choices) {
+      choice.disabled = Boolean(choice.value) && !allowed.includes(choice.value);
+      choice.parentElement.hidden = choice.disabled;
+    }
+    if (!choices.some(choice => choice.checked && !choice.disabled)) choices[0].checked = true;
+    const help = !model.value ? 'pick' : allowed.length ? 'auto' : 'fixed';
+    for (const note of fields.querySelectorAll('[data-effort-help]')) note.hidden = note.dataset.effortHelp !== help;
+  });
+}
+
+const modelSettingsForm = document.querySelector('[data-model-settings-form]');
+if (modelSettingsForm) {
+  const values = () => new URLSearchParams(new FormData(modelSettingsForm)).toString();
+  const initial = values();
+  const dirty = modelSettingsForm.querySelector('[data-model-dirty]');
+  const saved = modelSettingsForm.querySelector('[data-model-saved]');
+  const wasSaved = !saved.hidden;
+  modelSettingsForm.addEventListener('change', () => {
+    const changed = values() !== initial;
+    dirty.hidden = !changed;
+    saved.hidden = !wasSaved || changed;
+  });
+}
