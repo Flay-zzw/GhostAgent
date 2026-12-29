@@ -28,7 +28,7 @@ npm run demo
 1. 安装 [Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli) 和 [Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode)。Antigravity CLI 可以复用已登录的桌面版账号。各自在终端运行 `agy login --status` 和 `codex login status` 可查看登录状态。
 2. 运行 `npm run check:agents`。它通过项目使用的命令适配器向两个工具各发一条实际测试请求。也可以用 `npm run check:agents -- codex` 或 `npm run check:agents -- agy` 单独检查。
 3. 在站内打开「编辑台」。北京时间 08:00 的日报出刊后，Antigravity 会整理候选。若当时没有开着项目，当天首次成功采集后会补跑这期。
-4. 点击某条候选的「制作图文」。Antigravity 阅读候选报道的来源、记录具体依据并撰写中文稿。关键说法无法核实时，稿件显示为「待核实」，可查看链接或重试。核实后，Codex 为稿件选择分类、封面配色及可选的信息卡，GhostAgent 生成 1200 × 630 的 PNG 封面。
+4. 点击某条候选的「制作图文」。Antigravity 负责查源、核实和撰写中文稿。原文无法读取或证据不足时，自动搜索官网、论文和公开报道，并读取替代来源正文。仍没有足够证据时，稿件显示为「待核实」，也可以补充链接后重试。核实后，Codex 负责排版和绘制封面插画，GhostAgent 将插画和标题渲染为 1200 × 630 的 PNG。
 5. 在审核页修改标题、导语和正文，按需重做封面。点击「定稿入库」后，在「文章库」查看定稿。工具调用失败会显示出错的阶段，可在站内重试。成功写出的稿件会在排版失败时保留。
 
 两款工具使用各自现有的本机登录。采集和原有日报可独立运行。编辑任务、稿件和封面与日报保存在同一个 SQLite 文件里。

@@ -1,4 +1,4 @@
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, Path2D } from '@napi-rs/canvas';
 import type { SKRSContext2D } from '@napi-rs/canvas';
 import type { Layout } from './editorial.ts';
 
@@ -9,6 +9,9 @@ const palettes = {
 };
 export type Theme = keyof typeof palettes;
 export const themes = Object.keys(palettes) as Theme[];
+export const coverColors = ['accent', 'light', 'white'] as const;
+type CoverLayer = { path: string; color: typeof coverColors[number]; fill: boolean; opacity: number; width: number };
+export type CoverGraphic = { layers: CoverLayer[] };
 const fonts = '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif';
 const lineBreaks = new Intl.Segmenter('zh-CN', { granularity: 'word' });
 
@@ -33,6 +36,26 @@ function wrap(context: SKRSContext2D, text: string, width: number) {
   return lines;
 }
 
+export function validatedCoverGraphic(graphic: CoverGraphic): CoverGraphic {
+  if (!Array.isArray(graphic?.layers) || graphic.layers.length < 2 || graphic.layers.length > 12) {
+    throw new Error('Codex 返回的封面需要 2–12 个绘图图层。');
+  }
+  const layers = graphic.layers.map(layer => {
+    if (!layer || typeof layer.path !== 'string' || layer.path.length > 1600 || !/^\s*[Mm][MmLlHhVvCcSsQqTtAaZz\d.,+\s-]+$/.test(layer.path) ||
+        !coverColors.includes(layer.color) || typeof layer.fill !== 'boolean' || !Number.isFinite(layer.opacity) ||
+        layer.opacity < 0.1 || layer.opacity > 1 || !Number.isFinite(layer.width) || layer.width < 1 || layer.width > 20) {
+      throw new Error('Codex 返回的封面图层参数无效。');
+    }
+    const path = new Path2D(layer.path);
+    const [left, top, right, bottom] = path.getBounds();
+    if (![left, top, right, bottom].every(value => Number.isFinite(value) && value >= -40 && value <= 560) || right <= left && bottom <= top) {
+      throw new Error('Codex 返回的封面路径超出画布范围或没有可绘制的内容。');
+    }
+    return { path: layer.path, color: layer.color, fill: layer.fill, opacity: layer.opacity, width: layer.width };
+  });
+  return { layers };
+}
+
 export function renderCover({ title, day, layout }: { title: string; day: string; layout: Layout }) {
   const canvas = createCanvas(1200, 630);
   const context = canvas.getContext('2d');
@@ -43,12 +66,33 @@ export function renderCover({ title, day, layout }: { title: string; day: string
   context.fillStyle = background;
   context.fillRect(0, 0, canvas.width, canvas.height);
 
-  context.strokeStyle = `${accent}33`;
-  context.lineWidth = 2;
-  for (const radius of [158, 198, 238, 278]) {
+  if (layout.coverGraphic) {
+    const colors = { accent, light, white: '#ffffff' };
+    context.save();
+    context.translate(656, 30);
     context.beginPath();
-    context.arc(1140, 112, radius, 0, Math.PI * 2);
-    context.stroke();
+    context.rect(0, 0, 520, 520);
+    context.clip();
+    context.lineJoin = 'round';
+    context.lineCap = 'round';
+    for (const layer of layout.coverGraphic.layers) {
+      const path = new Path2D(layer.path);
+      context.globalAlpha = layer.opacity;
+      context.fillStyle = colors[layer.color];
+      context.strokeStyle = colors[layer.color];
+      context.lineWidth = layer.width;
+      if (layer.fill) context.fill(path);
+      else context.stroke(path);
+    }
+    context.restore();
+  } else {
+    context.strokeStyle = `${accent}33`;
+    context.lineWidth = 2;
+    for (const radius of [158, 198, 238, 278]) {
+      context.beginPath();
+      context.arc(1140, 112, radius, 0, Math.PI * 2);
+      context.stroke();
+    }
   }
   context.fillStyle = accent;
   context.fillRect(84, 90, 36, 5);
@@ -59,7 +103,7 @@ export function renderCover({ title, day, layout }: { title: string; day: string
   context.fillText('GhostAgent', 1116, 554);
   context.textAlign = 'left';
 
-  const width = 1010;
+  const width = layout.coverGraphic && title.length < 68 ? 720 : 1010;
   let size = 82;
   let lines;
   do {
@@ -75,6 +119,10 @@ export function renderCover({ title, day, layout }: { title: string; day: string
   const step = size * 1.2;
   const baseline = 320 + size * 0.35 - (lines.length - 1) * step / 2;
   context.fillStyle = '#ffffff';
+  if (layout.coverGraphic) {
+    context.shadowColor = dark;
+    context.shadowBlur = 12;
+  }
   lines.forEach((line, index) => context.fillText(line, 84, baseline + index * step, width));
   return canvas.toBuffer('image/png');
 }

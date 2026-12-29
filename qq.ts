@@ -109,7 +109,8 @@ export function createQQController({ state, transport, content, quota, git, pair
         return `图文已进入${article.state === 'final' ? '文章库' : '审核'}（站内稿件 ${article.id}）。\n${cap(article.draft.title, 120)}\n${cap(article.draft.lead, 500)}`;
       }
       if (article?.state === 'failed' || article?.state === 'unverified') {
-        throw new CommandError(`${article.stage === 'layout' ? 'Codex 排版' : 'Antigravity 查源'}未完成。请在站内查看稿件 ${article.id}。`);
+        const stage = { write: 'Antigravity 查源', layout: 'Codex 排版', cover: 'Codex 封面生成' }[article.stage];
+        throw new CommandError(`${stage}未完成。请在站内查看稿件 ${article.id}。`);
       }
       await delay(2000, undefined, { signal });
     }

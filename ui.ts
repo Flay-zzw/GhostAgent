@@ -1,3 +1,4 @@
+import { articleStages, completedArticleSteps, isWorking } from './editorial.ts';
 import type { Candidate, EditorialDay } from './editorial.ts';
 import type { Edition, SourceLink } from './store.ts';
 
@@ -136,7 +137,7 @@ export function candidateRows(candidates: Candidate[], edition: Edition, daily: 
     if (!event) return '';
     const sources = `${event.sourceCount} 家信源`;
     const button = article
-      ? `<a class="studio-button secondary" href="${articlePath(article.id)}">${article.state === 'review' ? '审核稿件' : '查看稿件'}${icon('chevron')}</a>`
+      ? `<a class="studio-button secondary" href="${articlePath(article.id)}">${article.state === 'review' ? '审核稿件' : isWorking(article) ? '查看制作进度' : '查看稿件'}${icon('chevron')}</a>`
       : action(`/studio/days/${edition.day}/pick`, token, `制作图文${icon('arrow')}`, {
         fields: `<input type="hidden" name="event" value="${candidate.eventId}">`, style: 'soft'
       });
@@ -152,7 +153,9 @@ export function candidateRows(candidates: Candidate[], edition: Edition, daily: 
         ${compact ? '' : `<p class="selection-reason"><strong>入选理由</strong><span>${escape(candidate.reason)}</span></p>
           <details class="source-details"><summary>原始报道 (${event.sources.length})</summary><div class="coverage">${event.sources.map(sourceLink).join('')}</div></details>`}
       </div>
-      <div class="candidate-action">${button}</div>
+      <div class="candidate-action">${button}${article && isWorking(article) ? `<div class="candidate-progress">
+        <progress value="${completedArticleSteps(article)}" max="${articleStages.length}" aria-label="图文制作进度"></progress>
+        <span>${completedArticleSteps(article)}/${articleStages.length} 步</span></div>` : ''}</div>
     </li>`;
   }).join('')}</ol>`;
 }

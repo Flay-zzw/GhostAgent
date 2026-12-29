@@ -1,15 +1,16 @@
 import { isWorking } from './editorial.ts';
+import { articleStageNames, renderArticleProgress } from './article-progress.ts';
+import { maxSupplementalSources, publicSourceUrl } from './article-sources.ts';
 import { renderCover, themes } from './cover.ts';
 import { latestEdition } from './store.ts';
 import { action, articlePath, candidateRows, csrf, escape as e, icon, sourceLink, states, workspace } from './ui.ts';
 import { draftLimits, requiredText } from './workflow.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { Candidate, EditorialArticle, EditorialDay, Evidence, LibraryArticle, VerifiedDraft } from './editorial.ts';
+import type { ArticleAttempt, Candidate, EditorialArticle, EditorialDay, Evidence, LibraryArticle, VerifiedDraft } from './editorial.ts';
 import type { Edition, NewsEvent, Store } from './store.ts';
 import type { WorkspaceBadges } from './ui.ts';
 import type { startWorkflow } from './workflow.ts';
 
-const titles = { write: 'Antigravity 查源写稿', layout: 'Codex 制作图文' };
 const dayPath = (day: string) => `/studio?day=${day}`;
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
 const filters = { all: '全部', available: '待制作', working: '制作中', review: '待审核', attention: '需处理', final: '已定稿' };
@@ -99,12 +100,12 @@ function reviewForm(article: EditorialArticle, draft: VerifiedDraft, token: stri
     </div></form>`;
 }
 
-function articlePage(article: EditorialArticle, event: NewsEvent, options: StudioOptions) {
+function articlePage(article: EditorialArticle, attempts: ArticleAttempt[], event: NewsEvent, urls: string[], options: StudioOptions) {
   const title = article.draft?.title || event.title;
   const archived = article.state === 'final';
   const back = archived ? '/library' : dayPath(article.day);
   const heading = `<section class="workspace-heading article-heading"><div><a class="back-link" href="${back}">${icon('back')}${archived ? '返回文章库' : '返回本期候选'}</a>
-    <h1 data-preview-field="title">${e(title)}</h1><div class="article-meta"><time datetime="${article.day}">${icon('calendar')}${article.day}</time><span class="tag tag-${article.state}">${states[article.state]}</span>${article.layout?.category ? `<span class="tag">${e(article.layout.category)}</span>` : ''}</div></div></section>`;
+    <h1 data-preview-field="title">${e(title)}</h1><div class="article-meta"><time datetime="${article.day}">${icon('calendar')}${article.day}</time><span class="tag tag-${article.state}" data-article-state>${states[article.state]}</span>${article.layout?.category ? `<span class="tag">${e(article.layout.category)}</span>` : ''}</div></div></section>`;
   let content;
   if (article.state === 'review' && article.draft?.verdict === 'verified') {
     content = `<div class="review-grid"><div class="review-preview-col"><h2 class="preview-label">${icon('newspaper')}成稿实时预览</h2>${preview(article, article.draft)}</div><div class="review-editor-col">${reviewForm(article, article.draft, options.token)}</div></div>`;
@@ -112,14 +113,19 @@ function articlePage(article: EditorialArticle, event: NewsEvent, options: Studi
     content = `<div class="archived-reading">${preview(article, article.draft)}</div>`;
   } else {
     const description = article.draft?.verdict === 'unverified' && article.state === 'unverified' ? article.draft.reason : article.error;
-    const status = description ? `${titles[article.stage]} · ${states[article.state]}` : titles[article.stage];
-    content = `<div class="studio-notice${description ? ' trouble' : ' is-working'}" role="status"><strong>${status}</strong>
-      ${description ? `<p>${e(description)}</p>${action(`${articlePath(article.id)}/retry`, options.token, `${icon('refresh')}重试当前阶段`)}` :
-        `<p>${article.state === 'queued' ? '已加入制作队列，等待空闲通道开始处理。' : '处理完成后页面会自动刷新，请稍候。'}</p>`}</div>`;
+    const retry = article.stage === 'write' ? `<form class="source-retry" action="${articlePath(article.id)}/retry" method="post">
+      ${csrf(options.token)}<label class="form-field"><span>补充公开来源</span>
+      <textarea name="sources" rows="2" maxlength="6150" aria-describedby="source-retry-help">${e(urls.join('\n'))}</textarea></label>
+      <p id="source-retry-help">可填写官网、技术报告或可直接阅读的报道，每行一条，最多 ${maxSupplementalSources} 条。</p>
+      <button class="studio-button" type="submit">${icon('refresh')}重试查源写稿</button></form>`
+      : action(`${articlePath(article.id)}/retry`, options.token, `${icon('refresh')}重试当前阶段`);
+    content = isWorking(article) ? '' : `<div class="studio-notice trouble" role="status"><strong>${articleStageNames[article.stage]} · ${states[article.state]}</strong>
+      ${description ? `<p>${e(description)}</p>` : ''}${retry}</div>`;
     if (article.draft?.verdict === 'verified') content += preview(article, article.draft);
     else content += evidence(article.draft?.sources ?? event.sources);
   }
-  return page(title, heading + content, { ...options, pending: isWorking(article), current: archived ? 'library' : 'studio' });
+  return page(title, heading + renderArticleProgress(article, attempts) + content,
+    { ...options, pending: isWorking(article), current: archived ? 'library' : 'studio' });
 }
 
 function libraryPage(articles: LibraryArticle[], options: StudioPageOptions) {
@@ -158,13 +164,19 @@ export async function handleStudio(request: IncomingMessage, response: ServerRes
     response.setHeader('Location', path);
     return send(request, response, 303, 'text/plain; charset=utf-8', '已提交');
   };
-  const articleRoute = pathname.match(/^\/studio\/articles\/(\d+)(?:\/(cover\.png|retry|review))?$/);
+  const articleRoute = pathname.match(/^\/studio\/articles\/(\d+)(?:\/(cover\.png|progress\.json|retry|review))?$/);
   const dayAction = pathname.match(/^\/studio\/days\/(\d{4}-\d{2}-\d{2})\/(pick|retry)$/);
   const id = Number(articleRoute?.[1]);
   const article = Number.isSafeInteger(id) ? editorial.article(id) : null;
   const articleAction = articleRoute?.[2];
 
   if (request.method === 'GET' || request.method === 'HEAD') {
+    if (article && articleAction === 'progress.json') {
+      return send(request, response, 200, 'application/json; charset=utf-8', JSON.stringify({
+        working: isWorking(article), draftReady: article.draft?.verdict === 'verified', state: article.state, label: states[article.state],
+        html: renderArticleProgress(article, editorial.attempts(id))
+      }));
+    }
     const counts = editorial.counts();
     const badges: WorkspaceBadges = { review: counts.review || '', final: counts.final || '' };
     if (pathname === '/studio') {
@@ -182,7 +194,7 @@ export async function handleStudio(request: IncomingMessage, response: ServerRes
     }
     if (article && !articleAction) {
       const event = store.edition(article.day)?.items.find(item => item.id === article.event_id);
-      if (event) return html(articlePage(article, event, { ...options, badges }));
+      if (event) return html(articlePage(article, editorial.attempts(id), event, editorial.sourceInputs(id), { ...options, badges }));
     }
     return error(404, '页面不存在');
   }
@@ -210,7 +222,16 @@ export async function handleStudio(request: IncomingMessage, response: ServerRes
 
   if (!article) return error(404, '操作不存在');
   if (articleAction === 'retry') {
-    if (!editorial.retryArticle(id)) return error(409, '当前阶段无法重试。');
+    let urls: string[] | undefined;
+    if (article.stage === 'write' && form.has('sources')) {
+      const lines = (form.get('sources') ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      const parsed = lines.map(line => publicSourceUrl(line));
+      if (parsed.length > maxSupplementalSources || parsed.some(url => !url)) {
+        return error(422, `请填写最多 ${maxSupplementalSources} 条有效的公开网页链接，每行一条。`);
+      }
+      urls = [...new Set(parsed.map(url => url!.href))];
+    }
+    if (!editorial.retryArticle(id, urls)) return error(409, '当前阶段无法重试。');
     onChange();
     workflow.wake();
     return redirect(articlePath(id));

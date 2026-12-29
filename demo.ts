@@ -1,4 +1,7 @@
 import { HOUR, latestEdition } from './store.ts';
+import type { ReportTelemetry } from './agents.ts';
+import type { NewsEvent, SourceLink } from './store.ts';
+import type { Layout, VerifiedDraft } from './editorial.ts';
 import type { EditorialEngines } from './workflow.ts';
 
 const names = ['北辰研究', '模型观察', '开源周刊', '技术日报'];
@@ -32,16 +35,27 @@ export const demoEngines = {
     return { candidates: items.map(item => ({ eventId: item.id, title: item.title, summary: item.summary,
       reason: `${item.sourceCount} 家演示信源收录，可作为本期选题。` })) };
   },
-  async write(event) {
-    if (event.sourceCount === 1) return { verdict: 'unverified', reason: '模拟原文无法访问，当前只能看到 RSS 摘要。', sources: [] };
-    return { verdict: 'verified', title: event.title, lead: event.summary,
+  async write(event: NewsEvent, links: SourceLink[] = event.sources, _signal?: AbortSignal, report?: ReportTelemetry) {
+    report?.({ model: '演示写稿模型', usage: { input: 1200, output: 400, cached: 240, reasoning: 80, total: 1600 }, complete: true });
+    if (event.sourceCount === 1 && links.length === 1) {
+      return { readLinks: [], result: { verdict: 'unverified', reason: '模拟原文无法访问，当前只能看到 RSS 摘要。', sources: [] } };
+    }
+    return { readLinks: links, result: { verdict: 'verified', title: event.title, lead: event.summary,
       sections: [
         { heading: '发生了什么', body: `${event.summary}\n\n这篇稿件来自 GhostAgent 的本地演示。` },
         { heading: '为什么值得关注', body: '这个虚构案例用于演示如何在审核页查看正文、信息卡和来源。' }
       ],
-      sources: event.sources.map(source => ({ ...source, kind: 'report', evidence: '本地模拟信源，示例内容为虚构。' })) };
+      sources: links.map(source => ({ ...source, kind: 'report', evidence: '本地模拟信源，示例内容为虚构。' })) } };
   },
-  async layout() {
+  async layout(_draft?: VerifiedDraft, _signal?: AbortSignal, report?: ReportTelemetry) {
+    report?.({ model: '演示排版模型', usage: { input: 600, output: 90, cached: 0, reasoning: 10, total: 690 }, complete: true });
     return { theme: 'mint', category: '产品', highlightSection: 1 };
+  },
+  async cover(_draft?: VerifiedDraft, _layout?: Layout, _signal?: AbortSignal, report?: ReportTelemetry) {
+    report?.({ model: '演示封面模型', usage: { input: 320, output: 130, total: 450 }, complete: true });
+    return { layers: [
+      { path: 'M150 260 L326 142 L482 235 L310 364 Z', color: 'accent', fill: true, opacity: 0.3, width: 2 },
+      { path: 'M150 260 L310 364 L482 235 M310 364 L310 420 M190 180 L326 92 L448 160', color: 'white', fill: false, opacity: 0.6, width: 4 }
+    ] };
   }
 } satisfies EditorialEngines;
