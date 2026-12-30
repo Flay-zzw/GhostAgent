@@ -3,26 +3,26 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canonicalUrl, fetchFeed } from './feed.ts';
-import { HOUR, latestEdition, openStore } from './store.ts';
-import { createModelCatalog, validateModelSettings } from './model-settings.ts';
-import { renderPage } from './page.ts';
-import { renderModelSettings, renderQuotaOverview, renderQuotaPage } from './quota-page.ts';
-import { createQuotaMonitor } from './quota.ts';
-import { startOfficialQQ } from './qq-adapter.ts';
-import { handleStudio, readForm } from './studio.ts';
-import { startWorkflow } from './workflow.ts';
+import { canonicalUrl, fetchFeed } from './news/feed.ts';
+import { HOUR, latestEdition, openStore } from './news/store.ts';
+import { createModelCatalog, validateModelSettings } from './agents/model-settings.ts';
+import { renderPage } from './web/page.ts';
+import { renderModelSettings, renderQuotaOverview, renderQuotaPage } from './web/quota-page.ts';
+import { createQuotaMonitor } from './agents/quota.ts';
+import { startOfficialQQ } from './qq/qq-adapter.ts';
+import { handleStudio, readForm } from './web/studio.ts';
+import { startWorkflow } from './editorial/workflow.ts';
 import type { AddressInfo } from 'node:net';
-import type { FeedResult, FeedSource } from './feed.ts';
-import type { Store } from './store.ts';
-import type { SendResponse } from './studio.ts';
-import type { WorkspaceBadges } from './ui.ts';
+import type { FeedResult, FeedSource } from './news/feed.ts';
+import type { Store } from './news/store.ts';
+import type { SendResponse } from './web/studio.ts';
+import type { WorkspaceBadges } from './web/ui.ts';
 
 const port = Number(process.env.PORT ?? 3000);
 const intervalMs = Number(process.env.POLL_MINUTES ?? 30) * 60_000;
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须是 0–65535 的整数');
 if (!Number.isFinite(intervalMs) || intervalMs < 1000 || intervalMs > 24 * HOUR) throw new Error('POLL_MINUTES 换算后必须在 1 秒到 24 小时之间');
-const config = process.env.SOURCES_FILE ?? fileURLToPath(new URL('./sources.json', import.meta.url));
+const config = process.env.SOURCES_FILE ?? fileURLToPath(new URL('../sources.json', import.meta.url));
 const sources: FeedSource[] = JSON.parse(readFileSync(config, 'utf8'));
 if (!Array.isArray(sources) || sources.length === 0) throw new Error('sources.json 必须包含至少一个 RSS 信源');
 const seen = new Set();
@@ -36,15 +36,15 @@ for (const source of sources) {
 }
 
 const assets = new Map<string, [type: string, body: Buffer]>([
-  ['/style.css', ['text/css; charset=utf-8', readFileSync(new URL('./public/style.css', import.meta.url))]],
-  ['/theme.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/theme.js', import.meta.url))]],
-  ['/ui.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/ui.js', import.meta.url))]],
-  ['/status.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/status.js', import.meta.url))]],
-  ['/usage.js', ['text/javascript; charset=utf-8', readFileSync(new URL('./public/usage.js', import.meta.url))]]
+  ['/style.css', ['text/css; charset=utf-8', readFileSync(new URL('../public/style.css', import.meta.url))]],
+  ['/theme.js', ['text/javascript; charset=utf-8', readFileSync(new URL('../public/theme.js', import.meta.url))]],
+  ['/ui.js', ['text/javascript; charset=utf-8', readFileSync(new URL('../public/ui.js', import.meta.url))]],
+  ['/status.js', ['text/javascript; charset=utf-8', readFileSync(new URL('../public/status.js', import.meta.url))]],
+  ['/usage.js', ['text/javascript; charset=utf-8', readFileSync(new URL('../public/usage.js', import.meta.url))]]
 ]);
-const heroAsset = new URL('./public/workspace-hero.webp', import.meta.url);
+const heroAsset = new URL('../public/workspace-hero.webp', import.meta.url);
 if (existsSync(heroAsset)) assets.set('/workspace-hero.webp', ['image/webp', readFileSync(heroAsset)]);
-const dbPath = resolve(process.env.DB_PATH ?? fileURLToPath(new URL('./data/ai-pulse.sqlite', import.meta.url)));
+const dbPath = resolve(process.env.DB_PATH ?? fileURLToPath(new URL('../data/ai-pulse.sqlite', import.meta.url)));
 mkdirSync(dirname(dbPath), { recursive: true });
 
 let running = true;

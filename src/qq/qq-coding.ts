@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
-import { agentEnvironment, runAntigravity, runCodexTask, runCommand } from './agents.ts';
+import { agentEnvironment, runAntigravity, runCodexTask, runCommand } from '../agents/agents.ts';
 import { CommandError } from './qq-git.ts';
-import type { ModelSelection } from './agents.ts';
-import type { createModelCatalog, ModelProvider } from './model-settings.ts';
+import type { ModelSelection } from '../agents/agents.ts';
+import type { createModelCatalog, ModelProvider } from '../agents/model-settings.ts';
 
 export type CodingProject = { path: string; files: string[] };
 export type CodingTask = { alias: string; scope: string; provider: ModelProvider; selection: ModelSelection; request: string };

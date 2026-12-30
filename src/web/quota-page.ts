@@ -1,10 +1,10 @@
-import { countdownLabel } from './public/usage.js';
-import { quotaRefreshMs } from './quota.ts';
-import { effortNames, modelProviders } from './model-settings.ts';
+import { countdownLabel } from '../../public/usage.js';
+import { quotaRefreshMs } from '../agents/quota.ts';
+import { effortNames, modelProviders } from '../agents/model-settings.ts';
 import { action, csrf, escape, icon, workspace } from './ui.ts';
-import type { ModelCatalog, ModelProvider, ModelSettings } from './model-settings.ts';
+import type { ModelCatalog, ModelProvider, ModelSettings } from '../agents/model-settings.ts';
 import type { WorkspaceBadges } from './ui.ts';
-import type { QuotaSnapshot, QuotaWindow } from './quota.ts';
+import type { QuotaSnapshot, QuotaWindow } from '../agents/quota.ts';
 
 const dates = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'

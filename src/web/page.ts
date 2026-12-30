@@ -1,9 +1,9 @@
-import { latestEdition } from './store.ts';
+import { latestEdition } from '../news/store.ts';
 import { renderQuotaOverview } from './quota-page.ts';
 import { action, candidateRows, escape, icon, sourceLink, workspace } from './ui.ts';
-import type { EditorialCounts, EditorialDay } from './editorial.ts';
-import type { QuotaSnapshot } from './quota.ts';
-import type { Edition, NewsEvent, SourceStatus } from './store.ts';
+import type { EditorialCounts, EditorialDay } from '../editorial/editorial.ts';
+import type { QuotaSnapshot } from '../agents/quota.ts';
+import type { Edition, NewsEvent, SourceStatus } from '../news/store.ts';
 
 type HomePage = {
   hot: NewsEvent[]; edition: Edition | null; editions: string[]; status: SourceStatus[];

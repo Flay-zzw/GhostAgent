@@ -1,8 +1,8 @@
-import { HOUR, latestEdition } from '../store.ts';
-import type { ReportTelemetry } from '../agents.ts';
-import type { NewsEvent, SourceLink } from '../store.ts';
-import type { Layout, VerifiedDraft } from '../editorial.ts';
-import type { EditorialEngines } from '../workflow.ts';
+import { HOUR, latestEdition } from '../src/news/store.ts';
+import type { ReportTelemetry } from '../src/agents/agents.ts';
+import type { NewsEvent, SourceLink } from '../src/news/store.ts';
+import type { Layout, VerifiedDraft } from '../src/editorial/editorial.ts';
+import type { EditorialEngines } from '../src/editorial/workflow.ts';
 
 const names = ['测试信源一', '测试信源二'];
 const stories: [title: string, summary: string, publishers: number[]][] = [

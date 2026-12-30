@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { AgentTelemetry } from './agents.ts';
+import type { AgentTelemetry } from '../agents/agents.ts';
 import type { CoverGraphic, Theme } from './cover.ts';
-import type { SourceLink } from './store.ts';
+import type { SourceLink } from '../news/store.ts';
 
 export type Candidate = { eventId: number; title: string; summary: string; reason: string };
 export type Evidence = SourceLink & { kind?: 'primary' | 'report'; evidence?: string };

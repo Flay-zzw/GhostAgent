@@ -91,7 +91,7 @@ async function inAgentDirectory<T>(schema: object, run: (directory: string, sche
 
 const defaultAgy = process.platform === 'win32' && process.env.LOCALAPPDATA
   ? join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe') : null;
-const projectAgy = process.platform === 'win32' ? fileURLToPath(new URL('./data/tools/agy.exe', import.meta.url)) : null;
+const projectAgy = process.platform === 'win32' ? fileURLToPath(new URL('../../data/tools/agy.exe', import.meta.url)) : null;
 export const agyBinary = process.env.AGY_BIN || [projectAgy, defaultAgy].find(path => path && existsSync(path)) || 'agy';
 export const codexBinary = process.env.CODEX_BIN || 'codex';
 export const agentEnvironment = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^QQ_/i.test(key)));

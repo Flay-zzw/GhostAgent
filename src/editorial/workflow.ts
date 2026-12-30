@@ -1,13 +1,13 @@
-import { runAntigravity, runCodexTask, agentTimeout } from './agents.ts';
+import { runAntigravity, runCodexTask, agentTimeout } from '../agents/agents.ts';
 import { publicSourceUrl, readPublicSources, searchPublicNews } from './article-sources.ts';
 import { coverColors, renderCover, themes, validatedCoverGraphic } from './cover.ts';
-import { canonicalUrl } from './feed.ts';
-import { latestEdition } from './store.ts';
+import { canonicalUrl } from '../news/feed.ts';
+import { latestEdition } from '../news/store.ts';
 import type { Candidate, Draft, DraftSection, EditorialJob, Evidence, JobResult, Layout, VerifiedDraft } from './editorial.ts';
-import type { AgentUsage, ModelSelection, ReportTelemetry, SourceOperation } from './agents.ts';
+import type { AgentUsage, ModelSelection, ReportTelemetry, SourceOperation } from '../agents/agents.ts';
 import type { ReadableSource } from './article-sources.ts';
 import type { CoverGraphic } from './cover.ts';
-import type { NewsEvent, SourceLink, Store } from './store.ts';
+import type { NewsEvent, SourceLink, Store } from '../news/store.ts';
 
 type ScreenResult = { candidates: Candidate[] };
 type WriteResult = {

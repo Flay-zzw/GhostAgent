@@ -1,6 +1,6 @@
-import { articleStages, completedArticleSteps, isWorking } from './editorial.ts';
-import type { Candidate, EditorialDay } from './editorial.ts';
-import type { Edition, SourceLink } from './store.ts';
+import { articleStages, completedArticleSteps, isWorking } from '../editorial/editorial.ts';
+import type { Candidate, EditorialDay } from '../editorial/editorial.ts';
+import type { Edition, SourceLink } from '../news/store.ts';
 
 const htmlEntities: Record<string, string> = {
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'

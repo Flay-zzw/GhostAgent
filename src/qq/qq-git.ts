@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import { agentEnvironment, runCommand } from './agents.ts';
+import { agentEnvironment, runCommand } from '../agents/agents.ts';
 
 export class CommandError extends Error {}
 

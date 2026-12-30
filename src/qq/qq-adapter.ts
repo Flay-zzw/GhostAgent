@@ -2,18 +2,18 @@ import { existsSync, readFileSync, mkdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { QQBot } from '@tencent-connect/qqbot-nodejs';
-import { latestEdition } from './store.ts';
+import { latestEdition } from '../news/store.ts';
 import { createCodingTasks } from './qq-coding.ts';
 import { repositoryTasks } from './qq-git.ts';
 import { openQQStore } from './qq-store.ts';
 import { createQQController } from './qq.ts';
 import type { QQTransport } from './qq.ts';
 import type { CodingProject } from './qq-coding.ts';
-import type { createModelCatalog } from './model-settings.ts';
+import type { createModelCatalog } from '../agents/model-settings.ts';
 import type { RepositoryProject } from './qq-git.ts';
-import type { QuotaMonitor } from './quota.ts';
-import type { Store } from './store.ts';
-import type { startWorkflow } from './workflow.ts';
+import type { QuotaMonitor } from '../agents/quota.ts';
+import type { Store } from '../news/store.ts';
+import type { startWorkflow } from '../editorial/workflow.ts';
 
 type QQConfig = {
   appId?: unknown; appSecret?: unknown; pairCode?: unknown; ownerOpenId?: unknown;
@@ -25,7 +25,7 @@ type OfficialQQOptions = {
 };
 
 function readConfig(env: NodeJS.ProcessEnv) {
-  const defaultFile = fileURLToPath(new URL('./data/qq-config.json', import.meta.url));
+  const defaultFile = fileURLToPath(new URL('../../data/qq-config.json', import.meta.url));
   const file = resolve(env.QQ_CONFIG_FILE || defaultFile);
   const config: QQConfig = env.QQ_CONFIG_FILE || existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const appId = String(env.QQ_APP_ID || config.appId || '');
@@ -43,7 +43,7 @@ export function startOfficialQQ({ store, workflow, quota, modelCatalog, onChange
   let config;
   try { config = readConfig(env); } catch { console.warn('[QQ] 无法读取本机机器人配置。'); return null; }
   if (!config) return null;
-  const filename = fileURLToPath(new URL(`./data/qq-${config.appId}.sqlite`, import.meta.url));
+  const filename = fileURLToPath(new URL(`../../data/qq-${config.appId}.sqlite`, import.meta.url));
   mkdirSync(dirname(filename), { recursive: true });
   const state = openQQStore(filename);
   if (config.ownerOpenId && state.get('owner') && state.get('owner') !== config.ownerOpenId) {

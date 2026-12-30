@@ -1,13 +1,13 @@
 import { timingSafeEqual } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runAntigravity, runCodex } from './agents.ts';
+import { runAntigravity, runCodex } from '../agents/agents.ts';
 import { CommandError } from './qq-git.ts';
-import type { EditorialArticle } from './editorial.ts';
+import type { EditorialArticle } from '../editorial/editorial.ts';
 import type { CodingTasks } from './qq-coding.ts';
 import type { RepositoryTasks } from './qq-git.ts';
 import type { QQAnchor, QQStore, SummaryAgent, SummaryTopic } from './qq-store.ts';
-import type { QuotaMonitor, QuotaSnapshot } from './quota.ts';
-import type { NewsEvent } from './store.ts';
+import type { QuotaMonitor, QuotaSnapshot } from '../agents/quota.ts';
+import type { NewsEvent } from '../news/store.ts';
 
 type QQEdition = { day: string; items: Pick<NewsEvent, 'id' | 'title' | 'summary' | 'name' | 'sourceCount'>[] };
 export type QQTransport = { send(target: QQAnchor, text: string): Promise<void> };

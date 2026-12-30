@@ -1,4 +1,4 @@
-import { runAntigravity, runCodex } from './agents.ts';
+import { runAntigravity, runCodex } from '../src/agents/agents.ts';
 
 const schema = { type: 'object', properties: { status: { type: 'string' } }, required: ['status'], additionalProperties: false };
 const prompt = 'Reply with a JSON object whose status is exactly GHOSTAGENT_OK. Do not use tools.';

@@ -7,8 +7,8 @@
     "node": ">=22.11.0"
   },
   "scripts": {
-    "start": "node --experimental-strip-types --experimental-sqlite server.ts",
-    "check:agents": "node --experimental-strip-types check-agents.ts",
+    "start": "node --experimental-strip-types --experimental-sqlite src/server.ts",
+    "check:agents": "node --experimental-strip-types scripts/check-agents.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --experimental-sqlite --test \"test/*.test.ts\""
   },

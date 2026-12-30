@@ -5,9 +5,9 @@ import { request as httpsRequest } from 'node:https';
 import { networkInterfaces } from 'node:os';
 import { load } from 'cheerio/slim';
 import ipaddr from 'ipaddr.js';
-import { canonicalUrl, parseFeed } from './feed.ts';
+import { canonicalUrl, parseFeed } from '../news/feed.ts';
 import type { LookupFunction } from 'node:net';
-import type { SourceLink } from './store.ts';
+import type { SourceLink } from '../news/store.ts';
 
 export const maxSupplementalSources = 3;
 const maxPageBytes = 2 * 1024 * 1024;
@@ -17,7 +17,7 @@ export type ReadableSource = SourceLink & { title: string; text: string };
 
 function configuredFakeIp() {
   try {
-    const value = JSON.parse(readFileSync(new URL('./data/article-sources-network.json', import.meta.url), 'utf8'))?.httpsFakeIp;
+    const value = JSON.parse(readFileSync(new URL('../../data/article-sources-network.json', import.meta.url), 'utf8'))?.httpsFakeIp;
     return typeof value === 'boolean' ? value : undefined;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[查源] 无法读取网页网络配置。');

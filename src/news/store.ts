@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
-import { openEditorialStore } from './editorial.ts';
+import { openEditorialStore } from '../editorial/editorial.ts';
 import type { FeedResult, FeedSource } from './feed.ts';
-import type { ModelSettings } from './model-settings.ts';
+import type { ModelSettings } from '../agents/model-settings.ts';
 
 export type SourceLink = { name: string; url: string };
 type RankedEvent = SourceLink & { id: number; title: string; summary: string; latest: number; sourceCount: number };

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { countdownLabel } from '../public/usage.js';
-import { parseAntigravityModels, validateModelSettings } from '../model-settings.ts';
-import { renderQuotaOverview, renderQuotaPage } from '../quota-page.ts';
-import { antigravityQuotaGroups, codexQuotaGroups, createQuotaMonitor } from '../quota.ts';
-import type { QuotaSnapshot } from '../quota.ts';
+import { parseAntigravityModels, validateModelSettings } from '../src/agents/model-settings.ts';
+import { renderQuotaOverview, renderQuotaPage } from '../src/web/quota-page.ts';
+import { antigravityQuotaGroups, codexQuotaGroups, createQuotaMonitor } from '../src/agents/quota.ts';
+import type { QuotaSnapshot } from '../src/agents/quota.ts';
 
 test('额度归一化区分 Codex 已用比例与 Antigravity 剩余比例', () => {
   const reset = '2026-12-21T02:55:52Z';

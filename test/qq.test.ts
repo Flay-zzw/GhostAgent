@@ -3,12 +3,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import { runCommand } from '../agents.ts';
-import { createQQController } from '../qq.ts';
-import { createCodingTasks } from '../qq-coding.ts';
-import { repositoryTasks } from '../qq-git.ts';
-import { openQQStore } from '../qq-store.ts';
-import type { QQAnchor, QQStore } from '../qq-store.ts';
+import { runCommand } from '../src/agents/agents.ts';
+import { createQQController } from '../src/qq/qq.ts';
+import { createCodingTasks } from '../src/qq/qq-coding.ts';
+import { repositoryTasks } from '../src/qq/qq-git.ts';
+import { openQQStore } from '../src/qq/qq-store.ts';
+import type { QQAnchor, QQStore } from '../src/qq/qq-store.ts';
 
 const current = 1_800_000_000_000;
 const pairCode = 'ExampleBindingCode_345678';

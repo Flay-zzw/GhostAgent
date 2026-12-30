@@ -3,16 +3,16 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import { antigravityTelemetry } from '../agents.ts';
-import { extractSourceText, publicSourceUrl, sourceNetworkPolicy } from '../article-sources.ts';
-import { parseFeed } from '../feed.ts';
-import { latestEdition, openStore } from '../store.ts';
-import { handleStudio } from '../studio.ts';
-import { createArticleWriter, startWorkflow } from '../workflow.ts';
+import { antigravityTelemetry } from '../src/agents/agents.ts';
+import { extractSourceText, publicSourceUrl, sourceNetworkPolicy } from '../src/editorial/article-sources.ts';
+import { parseFeed } from '../src/news/feed.ts';
+import { latestEdition, openStore } from '../src/news/store.ts';
+import { handleStudio } from '../src/web/studio.ts';
+import { createArticleWriter, startWorkflow } from '../src/editorial/workflow.ts';
 import { fixtureEngines, fixtureFeed, fixtureSources } from './editorial-fixtures.ts';
 import type { AddressInfo } from 'node:net';
-import type { AgentTelemetry } from '../agents.ts';
-import type { NewsEvent } from '../store.ts';
+import type { AgentTelemetry } from '../src/agents/agents.ts';
+import type { NewsEvent } from '../src/news/store.ts';
 
 async function until<T>(read: () => T | Promise<T>) {
   for (let attempt = 0; attempt < 100; attempt++) {

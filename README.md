@@ -15,6 +15,22 @@ Node.js 直接运行 TypeScript 源文件。在本地开发时，可运行 `npm 
 
 打开 [http://127.0.0.1:3000](http://127.0.0.1:3000)。服务会立即抓取 `sources.json` 里的 12 个公开信源，之后默认每 30 分钟采集一次。保持进程运行即可自动更新。SQLite 数据库默认在 `data/ai-pulse.sqlite`。启动后网页暂时空白时可查看底部的信源状态。
 
+## 项目结构
+
+| 路径 | 职责 |
+| --- | --- |
+| `src/server.ts` | HTTP 服务入口、采集调度和路由 |
+| `src/news/` | RSS / Atom 采集、热点排序和日报存储 |
+| `src/editorial/` | 选题和图文制作流程、查源、封面渲染和稿件存储 |
+| `src/agents/` | Codex 与 Antigravity 的 CLI 调用、模型设置和额度查询 |
+| `src/qq/` | QQ 机器人接入、私聊命令、任务和收件箱 |
+| `src/web/` | 工作台页面、编辑台路由和共用界面组件 |
+| `public/` | 浏览器加载的样式、脚本和图片 |
+| `scripts/` | 本地 CLI 连通性检查 |
+| `test/` | 自动化测试和测试数据 |
+| `sources.json` | 默认 RSS 信源配置 |
+| `data/` | 本地数据库、运行日志和私有配置，已由 Git 忽略 |
+
 ## 编辑台
 
 1. 安装 [Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli) 和 [Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode)。Antigravity CLI 可以复用已登录的桌面版账号。各自在终端运行 `agy login --status` 和 `codex login status` 可查看登录状态。

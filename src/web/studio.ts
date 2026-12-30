@@ -1,15 +1,15 @@
-import { isWorking } from './editorial.ts';
+import { isWorking } from '../editorial/editorial.ts';
 import { articleStageNames, renderArticleProgress } from './article-progress.ts';
-import { maxSupplementalSources, publicSourceUrl } from './article-sources.ts';
-import { renderCover, themes } from './cover.ts';
-import { latestEdition } from './store.ts';
+import { maxSupplementalSources, publicSourceUrl } from '../editorial/article-sources.ts';
+import { renderCover, themes } from '../editorial/cover.ts';
+import { latestEdition } from '../news/store.ts';
 import { action, articlePath, candidateRows, csrf, escape as e, icon, sourceLink, states, workspace } from './ui.ts';
-import { draftLimits, requiredText } from './workflow.ts';
+import { draftLimits, requiredText } from '../editorial/workflow.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { ArticleAttempt, Candidate, EditorialArticle, EditorialDay, Evidence, LibraryArticle, VerifiedDraft } from './editorial.ts';
-import type { Edition, NewsEvent, Store } from './store.ts';
+import type { ArticleAttempt, Candidate, EditorialArticle, EditorialDay, Evidence, LibraryArticle, VerifiedDraft } from '../editorial/editorial.ts';
+import type { Edition, NewsEvent, Store } from '../news/store.ts';
 import type { WorkspaceBadges } from './ui.ts';
-import type { startWorkflow } from './workflow.ts';
+import type { startWorkflow } from '../editorial/workflow.ts';
 
 const dayPath = (day: string) => `/studio?day=${day}`;
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/;

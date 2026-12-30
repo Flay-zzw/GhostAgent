@@ -1,8 +1,8 @@
-import { articleStages, completedArticleSteps, isWorking } from './editorial.ts';
-import { effortNames } from './model-settings.ts';
+import { articleStages, completedArticleSteps, isWorking } from '../editorial/editorial.ts';
+import { effortNames } from '../agents/model-settings.ts';
 import { articlePath, escape as e, icon } from './ui.ts';
-import type { ArticleAttempt, ArticleStage, EditorialArticle } from './editorial.ts';
-import type { SourceOperation } from './agents.ts';
+import type { ArticleAttempt, ArticleStage, EditorialArticle } from '../editorial/editorial.ts';
+import type { SourceOperation } from '../agents/agents.ts';
 
 export const articleStageNames = { write: '查源写稿', layout: '图文排版', cover: '生成封面' };
 const providers = { write: 'Antigravity', layout: 'Codex', cover: 'Codex' };
