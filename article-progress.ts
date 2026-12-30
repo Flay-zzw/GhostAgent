@@ -68,8 +68,8 @@ export function renderArticleProgress(article: EditorialArticle, attempts: Artic
   const partial = working || recorded.some(attempt => !attempt.telemetry?.complete) || articleStages.slice(0, Math.min(completed, 2))
     .some(stage => !recorded.some(attempt => attempt.stage === stage));
   const total = totals.length ? `<span class="production-total">${partial ? '已记录 Token' : '总 Token'} <strong>${number.format(totals.reduce((sum, count) => sum + count, 0))}</strong></span>` : '';
-  return `<section class="panel production-progress" aria-labelledby="production-heading"${working ? ` data-progress-url="${articlePath(article.id)}/progress.json" data-draft-ready="${article.draft?.verdict === 'verified'}"` : ''}>
-    <header class="production-header"><h2 id="production-heading">${icon('layers')}制作进度</h2>${total}</header>
+  return `<section class="panel panel-accent-cobalt production-progress" aria-labelledby="production-heading"${working ? ` data-progress-url="${articlePath(article.id)}/progress.json" data-draft-ready="${article.draft?.verdict === 'verified'}"` : ''}>
+    <header class="production-header"><div><span class="panel-stage-label">流水线执行遥测</span><h2 id="production-heading">${icon('layers')}制作进度</h2></div>${total}</header>
     <div class="production-meter"><progress value="${completed}" max="${articleStages.length}" aria-label="图文制作进度">${percent}%</progress>
     <span aria-live="polite">${percent}%<span class="production-count"> · 已完成 ${completed}/${articleStages.length} 步</span></span></div>
     <ol class="production-steps">${articleStages.map((stage, index) => {
@@ -83,7 +83,7 @@ export function renderArticleProgress(article: EditorialArticle, attempts: Artic
       const prior = shown ? runs.slice(0, -1) : runs;
       const provider = stage === 'cover' && status === 'done' && !shown?.telemetry ? 'GhostAgent' : providers[stage];
       return `<li class="production-step" data-step-state="${status}"${current ? ' aria-current="step"' : ''}>
-        <header class="production-step-head"><div><h3>${articleStageNames[stage]}</h3><p>${provider}</p></div><span class="step-state">${stageStates[status]}</span></header>
+        <header class="production-step-head"><div><h3><span class="step-index">0${index + 1}</span>${articleStageNames[stage]}</h3><span class="step-provider-pill">${provider}</span></div><span class="step-state">${stageStates[status]}</span></header>
         ${metrics(stage, shown, status === 'done' || status === 'failed' || status === 'unverified')}
         ${prior.length ? `<details data-attempt-history="${stage}"><summary>${prior.length} 次历史执行</summary><ol class="attempt-history">${prior.map((attempt, attemptIndex) =>
           `<li><p>第 ${attemptIndex + 1} 次 · ${stageStates[attempt.state]}</p>${metrics(stage, attempt)}</li>`).join('')}</ol></details>` : ''}</li>`;

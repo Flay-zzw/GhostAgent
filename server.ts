@@ -16,6 +16,7 @@ import type { AddressInfo } from 'node:net';
 import type { FeedResult, FeedSource } from './feed.ts';
 import type { Store } from './store.ts';
 import type { SendResponse } from './studio.ts';
+import type { WorkspaceBadges } from './ui.ts';
 
 const port = Number(process.env.PORT ?? 3000);
 const intervalMs = Number(process.env.POLL_MINUTES ?? 30) * 60_000;
@@ -148,6 +149,8 @@ const server = createServer(async (request, response) => {
       return await handleStudio(request, response, url, { store, workflow, send, token, revision, onChange });
     }
     if (url.pathname === '/usage/models') {
+      const counts = store.editorial.counts();
+      const badges: WorkspaceBadges = { review: counts.review || '', final: counts.final || '' };
       if (request.method === 'POST') {
         const form = await readForm(request);
         if (!form) return send(request, response, 400, 'text/plain; charset=utf-8', '表单格式无效');
@@ -155,7 +158,7 @@ const server = createServer(async (request, response) => {
         const catalog = await modelCatalog.load();
         const current = store.modelSettings();
         const settings = validateModelSettings(form, catalog, current);
-        if (!settings) return send(request, response, 422, 'text/html; charset=utf-8', renderModelSettings(catalog, current, { token, invalid: true }));
+        if (!settings) return send(request, response, 422, 'text/html; charset=utf-8', renderModelSettings(catalog, current, { token, invalid: true, badges }));
         store.saveModelSettings(settings);
         response.setHeader('Location', '/usage/models?saved=1');
         return send(request, response, 303, 'text/plain; charset=utf-8', '已保存模型设置');
@@ -163,7 +166,7 @@ const server = createServer(async (request, response) => {
       if (request.method === 'GET' || request.method === 'HEAD') {
         const catalog = await modelCatalog.load(url.searchParams.has('refresh'));
         return send(request, response, 200, 'text/html; charset=utf-8',
-          renderModelSettings(catalog, store.modelSettings(), { token, saved: url.searchParams.has('saved') }));
+          renderModelSettings(catalog, store.modelSettings(), { token, saved: url.searchParams.has('saved'), badges }));
       }
     }
     if (request.method === 'POST' && url.pathname === '/usage/refresh') {
@@ -187,7 +190,9 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/usage' || url.pathname === '/usage/status.json') {
       if (request.method === 'GET') quotaMonitor.refresh();
       const snapshot = quotaMonitor.snapshot();
-      if (url.pathname === '/usage') return send(request, response, 200, 'text/html; charset=utf-8', renderQuotaPage(snapshot, { token }));
+      const counts = store.editorial.counts();
+      const badges: WorkspaceBadges = { review: counts.review || '', final: counts.final || '' };
+      if (url.pathname === '/usage') return send(request, response, 200, 'text/html; charset=utf-8', renderQuotaPage(snapshot, { token, badges }));
       const { revision: quotaRevision, loading } = snapshot;
       return send(request, response, 200, 'application/json', JSON.stringify({ revision: quotaRevision, loading }));
     }
