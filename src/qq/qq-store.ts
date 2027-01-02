@@ -44,11 +44,23 @@ export function openQQStore(filename: string) {
   const inbox = db.prepare('INSERT OR IGNORE INTO qq_inbox(id,at,content) VALUES (?,?,?)');
   const unread = db.prepare('SELECT id,content FROM qq_inbox WHERE pending=1 ORDER BY at DESC LIMIT 1');
   const delivered = db.prepare('UPDATE qq_inbox SET pending=0 WHERE id=?');
+  function bindOwner(owner: string, at?: number) {
+    db.exec('BEGIN');
+    try {
+      const bound = bind.run(owner).changes > 0;
+      if (bound && at !== undefined) set.run('bound_at', String(at));
+      db.exec('COMMIT');
+      return bound;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   return {
     close: () => db.close(),
     get: (key: string) => (get.get(key) as { value: string } | undefined)?.value,
     set: (key: string, value: string) => set.run(key, value),
-    bind: (owner: string) => bind.run(owner).changes > 0,
+    bind: bindOwner,
     remember(id: string, now: number) {
       forget.run(now - 7 * 86_400_000);
       return seen.run(id, now).changes > 0;

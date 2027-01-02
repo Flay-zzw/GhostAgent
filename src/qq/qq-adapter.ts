@@ -1,69 +1,47 @@
-import { existsSync, readFileSync, mkdirSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { QQBot } from '@tencent-connect/qqbot-nodejs';
 import { latestEdition } from '../news/store.ts';
 import { createCodingTasks } from './qq-coding.ts';
+import { qqConfig, QQSetupError } from './qq-config.ts';
 import { repositoryTasks } from './qq-git.ts';
 import { openQQStore } from './qq-store.ts';
 import { createQQController } from './qq.ts';
-import type { QQTransport } from './qq.ts';
-import type { CodingProject } from './qq-coding.ts';
+import type { QQBinding, QQTransport } from './qq.ts';
+import type { QQConfig } from './qq-config.ts';
 import type { createModelCatalog } from '../agents/model-settings.ts';
-import type { RepositoryProject } from './qq-git.ts';
 import type { QuotaMonitor } from '../agents/quota.ts';
 import type { Store } from '../news/store.ts';
 import type { startWorkflow } from '../editorial/workflow.ts';
 
-type QQConfig = {
-  appId?: unknown; appSecret?: unknown; pairCode?: unknown; ownerOpenId?: unknown;
-  allowProactive?: boolean; projects?: Record<string, RepositoryProject>; codingProjects?: Record<string, CodingProject>;
-};
 type OfficialQQOptions = {
   store: Store; workflow: ReturnType<typeof startWorkflow>; quota: QuotaMonitor; modelCatalog: ReturnType<typeof createModelCatalog>;
   onChange: () => void; env?: NodeJS.ProcessEnv; now?: () => number;
 };
 
-function readConfig(env: NodeJS.ProcessEnv) {
-  const defaultFile = fileURLToPath(new URL('../../data/qq-config.json', import.meta.url));
-  const file = resolve(env.QQ_CONFIG_FILE || defaultFile);
-  const config: QQConfig = env.QQ_CONFIG_FILE || existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
-  const appId = String(env.QQ_APP_ID || config.appId || '');
-  const appSecret = env.QQ_APP_SECRET || config.appSecret;
-  if (!appId && !appSecret) return null;
-  if (!/^\d{5,32}$/.test(appId) || typeof appSecret !== 'string' || appSecret.length < 8) throw new Error('请检查 QQ AppID 与 AppSecret 配置。');
-  const pairCode = env.QQ_PAIR_CODE || config.pairCode;
-  if (pairCode && (typeof pairCode !== 'string' || !/^[A-Za-z0-9_-]{20,100}$/.test(pairCode))) {
-    throw new Error('绑定码须为 20 位以上的随机字母、数字、下划线或连字符。');
-  }
-  return { ...config, appId, appSecret, pairCode: typeof pairCode === 'string' ? pairCode : undefined };
-}
+type Connection = 'unconfigured' | 'connecting' | 'connected' | 'disconnected' | 'failed';
+export type QQSnapshot = {
+  revision: string; appId: string | null; connection: Connection; error: string | null; externalConfig: boolean;
+  allowProactive: boolean; binding: QQBinding;
+};
 
-export function startOfficialQQ({ store, workflow, quota, modelCatalog, onChange, env = process.env, now = Date.now }: OfficialQQOptions) {
-  let config;
-  try { config = readConfig(env); } catch { console.warn('[QQ] 无法读取本机机器人配置。'); return null; }
-  if (!config) return null;
+function startGateway(config: QQConfig, { store, workflow, quota, modelCatalog, onChange, now = Date.now }: OfficialQQOptions, changed: () => void) {
+  const bot = new QQBot({ appId: config.appId, appSecret: config.appSecret, intents: 1 << 25 });
   const filename = fileURLToPath(new URL(`../../data/qq-${config.appId}.sqlite`, import.meta.url));
   mkdirSync(dirname(filename), { recursive: true });
   const state = openQQStore(filename);
   if (config.ownerOpenId && state.get('owner') && state.get('owner') !== config.ownerOpenId) {
     state.close();
-    console.warn('[QQ] 配置的主人与已绑定的 QQ 用户不一致。');
-    return null;
+    throw new QQSetupError('配置中的主人 OpenID 与本机绑定记录不一致。请检查原有配置。');
   }
-  if (typeof config.ownerOpenId === 'string' && config.ownerOpenId) state.bind(config.ownerOpenId);
-  if (!state.get('owner') && !config.pairCode) {
-    state.close();
-    console.warn('[QQ] 需要配置主人 OpenID 或随机绑定码。');
-    return null;
-  }
+  if (config.ownerOpenId) state.bind(config.ownerOpenId);
 
-  const bot = new QQBot({ appId: config.appId, appSecret: config.appSecret, intents: 1 << 25 });
   const transport: QQTransport = { async send(target, text) {
     await bot.sendText({ scope: 'c2c', ...target }, text);
     console.log(`[QQ] ${target.msgId ? '私聊回复' : '主动消息'}已送达。`);
   } };
-  const controller = createQQController({ state, transport, quota, now, pairCode: config.pairCode,
+  const controller = createQQController({ state, transport, quota, now, onBindingChange: changed,
     allowProactive: config.allowProactive === true, git: repositoryTasks(config.projects ?? {}),
     coding: createCodingTasks(config.codingProjects ?? {}, modelCatalog),
     content: {
@@ -87,33 +65,117 @@ export function startOfficialQQ({ store, workflow, quota, modelCatalog, onChange
       }
     }
   });
-  let connected = false;
+  let connection: Connection = 'connecting';
+  let error: string | null = null;
   const notify = () => {
-    if (connected) void controller.tick()?.catch(() => console.warn('[QQ] 无法更新订阅收件箱。'));
+    if (connection === 'connected') void controller.tick()?.catch(() => console.warn('[QQ] 无法更新订阅收件箱。'));
   };
-  const ready = () => { connected = true; console.log('[QQ] 私聊网关已连接。'); controller.resume(); notify(); };
-  bot.on('ready', ready).on('resumed', ready).on('disconnected', () => { connected = false; console.warn('[QQ] 私聊网关已断开。'); });
+  const ready = () => {
+    connection = 'connected';
+    error = null;
+    changed();
+    console.log('[QQ] 私聊网关已连接。');
+    controller.resume();
+    notify();
+  };
+  bot.on('ready', ready).on('resumed', ready).on('disconnected', () => {
+    connection = 'disconnected';
+    changed();
+    console.warn('[QQ] 私聊网关已断开。');
+  });
   bot.on('message', async (_context, message) => {
     if (message.kind !== 'c2c') return;
-    const wasBound = Boolean(state.get('owner'));
-    console.log(`[QQ] 已收到私聊事件（${wasBound ? '已有绑定' : '等待绑定'}）。`);
-    try {
-      await controller.receive(message);
-      if (!wasBound && state.get('owner')) console.log('[QQ] 本机绑定已完成。');
-    } catch { console.warn('[QQ] 消息处理失败。'); }
+    try { await controller.receive(message); }
+    catch { console.warn('[QQ] 消息处理失败。'); }
   });
-  const started = bot.start().catch(error => {
-    const status = String(error?.code ?? error?.closeCode ?? error?.status ?? 'UNKNOWN');
+  const started = bot.start().catch(cause => {
+    const status = String(cause?.code ?? cause?.closeCode ?? cause?.status ?? 'UNKNOWN');
     const code = /^[A-Z0-9_-]{1,45}$/.test(status) ? status : 'UNKNOWN';
-    console.warn(`[QQ] 连接失败（${code}），请检查开放平台凭证、网络与私聊权限。`);
+    connection = 'failed';
+    error = `连接失败（${code}）。请检查开放平台凭证、网络和私聊权限。`;
+    changed();
+    console.warn(`[QQ] ${error}`);
   });
   const timer = setInterval(notify, 60_000);
   return {
+    status() { return { connection, error, binding: controller.binding() }; },
+    startPairing: () => connection === 'connected' && controller.startPairing(),
+    cancelPairing: controller.cancelPairing,
+    async approveBinding(id: string) {
+      const approved = await controller.approveBinding(id);
+      if (approved) { console.log('[QQ] 本机绑定已确认。'); notify(); }
+      return approved;
+    },
     async close() {
       clearInterval(timer);
       bot.stop();
       await Promise.allSettled([started, controller.close()]);
       state.close();
+    }
+  };
+}
+
+export function createOfficialQQ(options: OfficialQQOptions) {
+  const configSource = qqConfig(options.env ?? process.env);
+  let config: QQConfig | null = null;
+  let gateway: ReturnType<typeof startGateway> | undefined;
+  let error: string | null = null;
+  const startup = Date.now();
+  let revision = 0;
+  let changing: Promise<void> | undefined;
+  let closed = false;
+  const changed = () => { revision++; };
+
+  function connect(next: QQConfig | null) {
+    config = next;
+    error = null;
+    if (config) gateway = startGateway(config, options, changed);
+  }
+
+  function report(cause: unknown) {
+    error = cause instanceof QQSetupError ? cause.message : '无法打开本机 QQ 机器人，请检查 data 目录和配置。';
+    changed();
+    console.warn(`[QQ] ${error}`);
+  }
+
+  try { connect(configSource.read()); }
+  catch (cause) { report(cause); }
+
+  function reconnect(credentials?: { appId: string; appSecret: string }) {
+    if (closed || changing) throw new QQSetupError('QQ 机器人正在更新，请稍后重试。');
+    if (credentials) {
+      const boundAppId = gateway?.status().binding.status === 'bound' ? config?.appId : undefined;
+      configSource.save(credentials.appId, credentials.appSecret, boundAppId);
+    }
+    const next = configSource.read();
+    if (!next) throw new QQSetupError('当前工作区没有机器人凭证，请先填写 AppID 和 AppSecret。');
+    const previous = gateway;
+    gateway = undefined;
+    changed();
+    changing = (async () => {
+      await previous?.close();
+      if (!closed) connect(next);
+    })().catch(report).finally(() => { changing = undefined; changed(); });
+    return changing;
+  }
+
+  return {
+    snapshot(): QQSnapshot {
+      const status = gateway?.status();
+      return {
+        revision: `${startup}-${revision}`, appId: config?.appId ?? null, externalConfig: configSource.external, allowProactive: config?.allowProactive === true,
+        connection: status?.connection ?? (changing ? 'connecting' : error ? 'failed' : 'unconfigured'),
+        error: status?.error ?? error, binding: status?.binding ?? { status: 'unbound' }
+      };
+    },
+    reconnect,
+    startPairing: () => gateway?.startPairing() ?? false,
+    cancelPairing: (id: string) => gateway?.cancelPairing(id) ?? false,
+    approveBinding: (id: string) => gateway?.approveBinding(id) ?? false,
+    async close() {
+      closed = true;
+      await changing;
+      await gateway?.close();
     }
   };
 }

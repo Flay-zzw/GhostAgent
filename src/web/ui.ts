@@ -13,6 +13,7 @@ const icons = {
   edit: '<path d="M12 20H5.5A2 2 0 0 1 3.5 18V6a2 2 0 0 1 2-2H14m1 3 2 2m-8 6 1-4 7-7a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2l-7 7-4 1Z"/>',
   library: '<path d="M4.5 5.5A1.5 1.5 0 0 1 6 4h3.5v16H6a1.5 1.5 0 0 1-1.5-1.5v-13ZM9.5 4h4.5v16H9.5V4Zm5.6 1.2 3.7-1 2.7 14.3-3.7 1-2.7-14.3Z"/>',
   rss: '<path d="M4.5 11a8.5 8.5 0 0 1 8.5 8.5M4.5 4.5a15 15 0 0 1 15 15"/><circle cx="5.8" cy="18.2" r="1.4" fill="currentColor"/>',
+  chat: '<path d="M20.5 11.5a8 8 0 0 1-8.4 7.5H9l-4.5 2 1.2-4a7.1 7.1 0 0 1-2.2-5.5 8.5 8.5 0 0 1 17 0Z"/><path d="M8.5 11.5h.1m3.4 0h.1m3.4 0h.1" stroke-width="2.1"/>',
   arrow: '<path d="M5 12h14m-5.5-5.5L19 12l-5.5 5.5"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
   back: '<path d="M19 12H5m5.5 5.5L5 12l5.5-5.5"/>',
@@ -112,6 +113,7 @@ export function workspace(title: string, content: string, { revision = 0, curren
             <span class="sidebar-group-label">系统与额度</span>
             ${sideLink('/usage', '额度监控', 'gauge', 'usage')}
             ${sideLink('/usage/models', '模型设置', 'spark', 'models')}
+            ${sideLink('/qq', 'QQ 机器人', 'chat', 'qq')}
             ${sideLink('/#sources', 'RSS 信源', 'rss')}
           </div>
         </nav>

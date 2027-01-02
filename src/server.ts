@@ -9,7 +9,8 @@ import { createModelCatalog, validateModelSettings } from './agents/model-settin
 import { renderPage } from './web/page.ts';
 import { renderModelSettings, renderQuotaOverview, renderQuotaPage } from './web/quota-page.ts';
 import { createQuotaMonitor } from './agents/quota.ts';
-import { startOfficialQQ } from './qq/qq-adapter.ts';
+import { createOfficialQQ } from './qq/qq-adapter.ts';
+import { handleQQ } from './web/qq-page.ts';
 import { handleStudio, readForm } from './web/studio.ts';
 import { startWorkflow } from './editorial/workflow.ts';
 import type { AddressInfo } from 'node:net';
@@ -40,7 +41,8 @@ const assets = new Map<string, [type: string, body: Buffer]>([
   ['/theme.js', ['text/javascript; charset=utf-8', readFileSync(new URL('../public/theme.js', import.meta.url))]],
   ['/ui.js', ['text/javascript; charset=utf-8', readFileSync(new URL('../public/ui.js', import.meta.url))]],
   ['/status.js', ['text/javascript; charset=utf-8', readFileSync(new URL('../public/status.js', import.meta.url))]],
-  ['/usage.js', ['text/javascript; charset=utf-8', readFileSync(new URL('../public/usage.js', import.meta.url))]]
+  ['/usage.js', ['text/javascript; charset=utf-8', readFileSync(new URL('../public/usage.js', import.meta.url))]],
+  ['/qq.js', ['text/javascript; charset=utf-8', readFileSync(new URL('../public/qq.js', import.meta.url))]]
 ]);
 const heroAsset = new URL('../public/workspace-hero.webp', import.meta.url);
 if (existsSync(heroAsset)) assets.set('/workspace-hero.webp', ['image/webp', readFileSync(heroAsset)]);
@@ -53,7 +55,7 @@ let timer: NodeJS.Timeout | undefined;
 let dailyTimer: NodeJS.Timeout | undefined;
 let store: Store;
 let workflow: ReturnType<typeof startWorkflow>;
-let qq: ReturnType<typeof startOfficialQQ> | undefined;
+let qq: ReturnType<typeof createOfficialQQ>;
 let activeCollection: Promise<void> | undefined;
 let revision = 0;
 let collectedSuccessfully = false;
@@ -148,6 +150,10 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/studio' || url.pathname.startsWith('/studio/') || url.pathname === '/library') {
       return await handleStudio(request, response, url, { store, workflow, send, token, revision, onChange });
     }
+    if (url.pathname === '/qq' || url.pathname === '/qq/status.json') {
+      const counts = store.editorial.counts();
+      return await handleQQ(request, response, url.pathname, { qq, send, token, badges: { review: counts.review, final: counts.final } });
+    }
     if (url.pathname === '/usage/models') {
       const counts = store.editorial.counts();
       const badges: WorkspaceBadges = { review: counts.review || '', final: counts.final || '' };
@@ -216,8 +222,7 @@ server.listen(port, '127.0.0.1', () => {
   store = openStore(dbPath, sources);
   workflow = startWorkflow(store, { onChange });
   workflow.wake();
-  try { qq = startOfficialQQ({ store, workflow, quota: quotaMonitor, modelCatalog, onChange }); }
-  catch { console.warn('[QQ] 无法启动本机机器人。'); }
+  qq = createOfficialQQ({ store, workflow, quota: quotaMonitor, modelCatalog, onChange });
   console.log(`GhostAgent ${origin}`);
   scheduleCollection();
   scheduleDaily();

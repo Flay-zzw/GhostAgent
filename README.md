@@ -51,13 +51,18 @@ Node.js 直接运行 TypeScript 源文件。在本地开发时，可运行 `npm 
 
 ## QQ 机器人
 
-在 [QQ 开放平台](https://q.qq.com/) 创建官方机器人并启用单聊。GhostAgent 通过腾讯官方 SDK 连接 WebSocket，继续使用本机的 Codex、Antigravity、日报和额度监控。创建未纳入 Git 的 `data/qq-config.json`，填入机器人凭证和一次性随机绑定码。
+在 [QQ 开放平台](https://q.qq.com/) 创建官方机器人并启用单聊。GhostAgent 通过腾讯官方 SDK 连接 WebSocket，继续使用本机的 Codex、Antigravity、日报和额度监控。
+
+1. 在 GhostAgent 侧栏打开「QQ 机器人」。已有本机配置时会显示网关和绑定状态。也可以输入现有机器人的 AppID 和 AppSecret，点击「保存并连接」。
+2. 网关连通后点击「生成绑定命令」，在 QQ 私聊发给机器人。命令有效期为 10 分钟。
+3. 机器人回传 6 位核对码。在网页核对后点击「同意绑定」。绑定完成后，在 QQ 发送「帮助」或「热点」。
+
+网页将凭证保存到未纳入 Git 的 `data/qq-config.json`。可在本机文件中额外配置订阅主动推送和项目授权，然后点击「重新读取本机配置」或重启服务。
 
 ```json
 {
   "appId": "这里填写 AppID",
   "appSecret": "这里填写 AppSecret",
-  "pairCode": "这里填写至少20位随机字母和数字",
   "allowProactive": false,
   "projects": {},
   "codingProjects": {
@@ -69,7 +74,7 @@ Node.js 直接运行 TypeScript 源文件。在本地开发时，可运行 `npm 
 }
 ```
 
-重启 GhostAgent，私聊机器人并发送「绑定 随机码」。之后仅绑定的主人可以使用命令。也可以在本机配置 `ownerOpenId` 指定已知的机器人用户 OpenID。`QQ_CONFIG_FILE` 可指定其他本机配置，`QQ_APP_ID`、`QQ_APP_SECRET` 和 `QQ_PAIR_CODE` 可覆盖对应字段。绑定、任务状态和收件箱保存在 `data/qq-<AppID>.sqlite`。
+只有绑定的主人可以使用私聊命令。绑定、任务状态和收件箱保存在 `data/qq-<AppID>.sqlite`，用同一个 AppID 连接时会继续读取对应的本机记录。手工配置中的 `ownerOpenId` 可指定已知的机器人用户 OpenID。`QQ_CONFIG_FILE` 可指定其他本机配置，`QQ_APP_ID` 和 `QQ_APP_SECRET` 可覆盖对应字段。
 
 | 私聊消息 | 行为 |
 | --- | --- |

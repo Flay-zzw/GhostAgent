@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runAntigravity, runCodex } from '../agents/agents.ts';
 import { CommandError } from './qq-git.ts';
@@ -20,9 +20,16 @@ type QQControllerOptions = {
     article(id: number): Pick<EditorialArticle, 'id' | 'stage' | 'state' | 'draft'> | null;
     pick(day: string, eventId: number): number | null;
   };
-  pairCode?: string; allowProactive?: boolean; summarize?: typeof summarizeQQTopic; now?: () => number;
+  onBindingChange?: () => void; allowProactive?: boolean; summarize?: typeof summarizeQQTopic; now?: () => number;
 };
 
+export type QQBinding =
+  | { status: 'unbound' }
+  | { status: 'waiting'; id: string; code: string; expiresAt: number }
+  | { status: 'pending'; id: string; openId: string; verification: string; expiresAt: number }
+  | { status: 'bound'; openId: string; boundAt: number | null; subscribed: boolean };
+
+const pairingDuration = 10 * 60_000;
 const windows = [['short', '5 小时'], ['week', '一周']] as const;
 const names: Record<string, string> = { codex: 'Codex', antigravity: 'Antigravity', article: '图文制作', git: 'GitHub 提交', coding: '编程任务' };
 const clock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -77,12 +84,28 @@ function userError(error: unknown) {
   return error instanceof CommandError ? error.message : '工具未完成请求。请检查本机工具、仓库或网络的状态。';
 }
 
-export function createQQController({ state, transport, content, quota, git, coding, pairCode, allowProactive = false, summarize = summarizeQQTopic, now = Date.now }: QQControllerOptions) {
+export function createQQController({ state, transport, content, quota, git, coding, onBindingChange, allowProactive = false, summarize = summarizeQQTopic, now = Date.now }: QQControllerOptions) {
   const abort = new AbortController();
   let worker: Promise<void> | undefined;
   let notifications: Promise<void> | undefined;
   const incoming = new Set<Promise<boolean | undefined>>();
   const signal = abort.signal;
+  let pairing: { id: string; code: string; expiresAt: number; request?: { anchor: QQAnchor; verification: string } } | undefined;
+
+  function clearPairing() {
+    pairing = undefined;
+    onBindingChange?.();
+  }
+
+  function binding(): QQBinding {
+    const openId = state.get('owner');
+    if (openId) return { status: 'bound', openId, boundAt: Number(state.get('bound_at')) || null, subscribed: state.get('subscribe') === '1' };
+    if (pairing && pairing.expiresAt <= now()) clearPairing();
+    if (!pairing) return { status: 'unbound' };
+    const { id, expiresAt, request, code } = pairing;
+    if (request) return { status: 'pending', id, expiresAt, openId: request.anchor.targetId, verification: request.verification };
+    return { status: 'waiting', id, expiresAt, code };
+  }
 
   async function reply(anchor: QQAnchor, text: string) {
     if (signal.aborted || !anchor.msgId) return false;
@@ -159,9 +182,16 @@ export function createQQController({ state, transport, content, quota, git, codi
     const anchor = { targetId: message.senderId, msgId: message.messageId };
     const owner = state.get('owner');
     if (owner !== message.senderId) {
-      const binding = text.match(/^绑定\s*[:：]?\s*([A-Za-z0-9_-]{20,100})$/);
-      if (!owner && binding && matchedCode(pairCode, binding[1]) && state.bind(message.senderId)) {
-        await reply(anchor, 'GhostAgent 已绑定。发送「帮助」查看用法。');
+      if (owner || !/^绑定(?:\s|[:：])/.test(text)) return;
+      const supplied = text.match(/^绑定\s*[:：]?\s*([A-Za-z0-9_-]{20,100})$/)?.[1];
+      if (binding().status === 'unbound' || !pairing || !supplied || !matchedCode(pairing.code, supplied)) return;
+      if (!pairing.request) {
+        pairing.request = { anchor, verification: String(randomInt(1_000_000)).padStart(6, '0') };
+        onBindingChange?.();
+      }
+      if (pairing.request.anchor.targetId === anchor.targetId) {
+        pairing.request.anchor = anchor;
+        await reply(anchor, `绑定请求已收到。核对码：${pairing.request.verification}。请在本机 GhostAgent 的 QQ 机器人页面核对并确认。`);
       }
       return;
     }
@@ -203,6 +233,7 @@ export function createQQController({ state, transport, content, quota, git, codi
       }
       if (text === '订阅' || text === '退订') {
         state.set('subscribe', text === '订阅' ? '1' : '0');
+        onBindingChange?.();
         return reply(anchor, text === '订阅' ? '已订阅热点和低额提醒。可发送「收件箱」领取。' : '已关闭热点和额度订阅。');
       }
       const task = text.match(/^(任务|确认)\s+(\d{1,9})$/);
@@ -268,6 +299,29 @@ export function createQQController({ state, transport, content, quota, git, codi
     return notifications;
   };
   return {
+    binding,
+    startPairing() {
+      if (signal.aborted || binding().status !== 'unbound') return false;
+      pairing = { id: randomUUID(), code: randomBytes(24).toString('base64url'), expiresAt: now() + pairingDuration };
+      onBindingChange?.();
+      return true;
+    },
+    cancelPairing(id: string) {
+      const status = binding();
+      if ((status.status !== 'waiting' && status.status !== 'pending') || status.id !== id) return false;
+      clearPairing();
+      return true;
+    },
+    async approveBinding(id: string) {
+      const status = binding();
+      const request = pairing?.request;
+      if (signal.aborted || status.status !== 'pending' || status.id !== id || !request || !state.bind(request.anchor.targetId, now())) return false;
+      clearPairing();
+      const task = reply(request.anchor, 'GhostAgent 已绑定。发送「帮助」查看用法。').finally(() => incoming.delete(task));
+      incoming.add(task);
+      await task;
+      return true;
+    },
     receive(message: QQMessage) {
       const task = onMessage(message).finally(() => incoming.delete(task));
       incoming.add(task);

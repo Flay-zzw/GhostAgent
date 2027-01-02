@@ -11,7 +11,6 @@ import { openQQStore } from '../src/qq/qq-store.ts';
 import type { QQAnchor, QQStore } from '../src/qq/qq-store.ts';
 
 const current = 1_800_000_000_000;
-const pairCode = 'ExampleBindingCode_345678';
 type SentMessage = { target: QQAnchor; text: string };
 const sender = (messageId: string, content: string, senderId = 'owner', kind = 'c2c') => ({ kind, senderId, content, messageId, replyTarget: { targetId: senderId } });
 
@@ -26,28 +25,64 @@ async function afterTask(state: QQStore, id: number) {
 
 test('QQ 私聊绑定、查询、代理派发、任务回传与主动推送失败收件箱', async () => {
   const state = openQQStore(':memory:');
+  let now = current;
   const messages: SentMessage[] = [];
   const proactiveAttempts: string[] = [];
   const source = { id: 11, title: '公开的示例热点', summary: '测试摘要', name: '公开来源', sourceCount: 2 };
-  const controller = createQQController({ state, pairCode, now: () => current, allowProactive: true,
+  const controller = createQQController({ state, now: () => now, allowProactive: true,
     transport: { async send(target, text) {
       if (!target.msgId) { proactiveAttempts.push(text); throw new Error('平台暂不开放主动推送'); }
       messages.push({ target, text });
     } },
     content: { edition: () => ({ day: '2027-01-15', items: [source] }), pick: () => 21,
       article: id => ({ id, stage: 'layout', state: 'review', draft: { verdict: 'verified', title: '测试成稿', lead: '测试导语', sections: [], sources: [] } }) },
-    quota: { refresh: async () => {}, snapshot: () => ({ revision: 1, loading: false, providers: { codex: { checkedAt: current, error: null, groups: [
-      { name: '共享额度', windows: { short: { remaining: 80, resetAt: null }, week: { remaining: 4, resetAt: current + 60_000 } } }
+    quota: { refresh: async () => {}, snapshot: () => ({ revision: 1, loading: false, providers: { codex: { checkedAt: now, error: null, groups: [
+      { name: '共享额度', windows: { short: { remaining: 80, resetAt: null }, week: { remaining: 4, resetAt: now + 60_000 } } }
     ] } } }) },
     git: repositoryTasks({}), summarize: async (kind, input) => `${kind} 已整理：${input.title}`
   });
   try {
+    assert.ok(controller.startPairing());
+    const invitation = controller.binding();
+    assert.equal(invitation.status, 'waiting');
+    const pairCode = invitation.code;
     await controller.receive(sender('group', `绑定 ${pairCode}`, 'stranger', 'group'));
     await controller.receive(sender('bad', '绑定 wrong', 'stranger'));
     assert.equal(messages.length, 0);
     await controller.receive(sender('bind', `绑定：${pairCode}`));
     await controller.receive(sender('unknown', '额度', 'stranger'));
+    await controller.receive(sender('early', '额度'));
     assert.equal(messages.length, 1);
+    assert.equal(state.get('owner'), undefined);
+    const pending = controller.binding();
+    assert.equal(pending.status, 'pending');
+    assert.ok(messages[0].text.includes(pending.verification));
+    assert.equal(await controller.approveBinding('wrong-request'), false);
+    await controller.receive(sender('replay', `绑定 ${pairCode}`, 'stranger'));
+    assert.equal(controller.binding().status, 'pending');
+    assert.equal(messages.length, 1);
+    now = invitation.expiresAt;
+    assert.equal(await controller.approveBinding(pending.id), false);
+    assert.equal(state.get('owner'), undefined);
+
+    assert.ok(controller.startPairing());
+    const cancelled = controller.binding();
+    assert.equal(cancelled.status, 'waiting');
+    assert.ok(controller.cancelPairing(cancelled.id));
+    await controller.receive(sender('cancelled', `绑定 ${cancelled.code}`));
+    assert.equal(controller.binding().status, 'unbound');
+    assert.ok(controller.startPairing());
+    const next = controller.binding();
+    assert.equal(next.status, 'waiting');
+    await controller.receive(sender('new-bind', `绑定 ${next.code}`));
+    const approval = controller.binding();
+    assert.equal(approval.status, 'pending');
+    assert.equal(await controller.approveBinding(pending.id), false);
+    assert.ok(await controller.approveBinding(approval.id));
+    assert.equal(await controller.approveBinding(approval.id), false);
+    assert.deepEqual(controller.binding(), { status: 'bound', openId: 'owner', boundAt: now, subscribed: false });
+    assert.equal(controller.startPairing(), false);
+    assert.match(messages.at(-1)?.text ?? '', /已绑定/);
     await controller.receive(sender('rss', '今天的热点'));
     assert.match(messages.at(-1)?.text ?? '', /公开的示例热点/);
     await controller.receive(sender('quota', '额度'));

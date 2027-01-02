@@ -744,6 +744,63 @@ input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
 .library-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 20px; border-top: 1px solid var(--border-subtle); background: var(--surface-2); }
 .library-issue-tag { font-size: 11px; color: var(--faint); font-weight: 600; }
 
+/* QQ connection and pairing */
+.qq-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(270px, 1fr); gap: var(--gap); align-items: start; }
+.qq-panel > .panel-header { padding-block: 20px 15px; }
+.qq-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 22px; padding: 0 0 16px; list-style: none; }
+.qq-steps li {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 9px;
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 600;
+}
+.qq-steps li > span[aria-hidden] {
+  display: grid; place-items: center; flex: none; width: 23px; height: 23px;
+  border-radius: 50%; background: var(--subtle); color: var(--ink-2); font-family: var(--font-num); font-size: 12px;
+}
+.qq-steps li svg { width: 15px; height: 15px; }
+.qq-steps li.is-current { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.qq-steps li.is-current > span[aria-hidden] { background: var(--accent); color: var(--on-accent); }
+.qq-steps li.is-done > span[aria-hidden] { background: var(--jade-soft); color: var(--jade); }
+.qq-task { display: grid; gap: 10px; padding: 19px 22px 22px; border-top: 1px solid var(--border-subtle); }
+.qq-task h3 { font-family: var(--font-serif); color: var(--ink); font-size: 18px; }
+.qq-task p, .qq-footnote { color: var(--muted); font-size: 13px; }
+.qq-task-heading { display: flex; align-items: flex-start; gap: 12px; }
+.qq-task-heading p { margin-top: 4px; }
+.qq-inputs, .qq-credentials { display: grid; gap: 13px; }
+.qq-inputs { grid-template-columns: minmax(125px, 0.8fr) minmax(0, 1.2fr); }
+.qq-credentials { justify-items: start; margin-top: 3px; }
+.qq-credentials .qq-inputs { width: 100%; }
+.qq-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.qq-status { display: grid; margin: 0 22px 18px; }
+.qq-status > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 12px; padding: 10px 0; border-bottom: 1px solid var(--border-subtle); }
+.qq-status > div:last-child { border-bottom: 0; }
+.qq-status dt, .qq-request dt { color: var(--muted); font-size: 12px; }
+.qq-status dd, .qq-request dd { margin: 0; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.qq-status-actions { display: grid; gap: 14px; padding: 0 22px 20px; }
+.qq-status-actions summary { width: fit-content; color: var(--accent); font-size: 13px; cursor: pointer; }
+.qq-status-actions .qq-credentials { margin-top: 12px; }
+.qq-status-actions .qq-inputs { grid-template-columns: 1fr; }
+.qq-command, .qq-request {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+  margin: 3px 0 0; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-md);
+}
+.qq-command code { max-width: 100%; overflow-wrap: anywhere; font-size: 13px; color: var(--ink); user-select: all; }
+.qq-request { justify-content: flex-start; gap: 12px 24px; }
+.qq-request dd.qq-verification { font-size: 21px; color: var(--accent); letter-spacing: 0.12em; font-family: var(--font-num); font-weight: 700; }
+.qq-expiry, .qq-error { display: flex; align-items: center; gap: 7px; }
+.qq-expiry svg, .qq-error svg { width: 16px; height: 16px; flex: none; }
+.qq-error { margin: 0 22px 18px; padding: 10px 12px; border: 1px solid var(--crimson-border); border-radius: var(--r-md); background: var(--crimson-soft); color: var(--crimson); font-size: 13px; }
+.qq-action-error { margin-inline: 0; }
+.qq-footnote { padding: 0 22px 18px; }
+
+@media (max-width: 1050px) { .qq-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 540px) {
+  .qq-steps { gap: 6px; }
+  .qq-steps li { align-items: flex-start; flex-direction: column; gap: 4px; padding: 7px; }
+  .qq-inputs { grid-template-columns: minmax(0, 1fr); }
+  .qq-steps, .qq-status, .qq-error:not(.qq-action-error) { margin-inline: 16px; }
+  .qq-task, .qq-footnote, .qq-status-actions, .qq-panel > .panel-header { padding-inline: 16px; }
+}
+
 /* ==========================================================================
    Quota Monitor & Dual-Engine Model Settings Console
    ========================================================================== */
